@@ -29,13 +29,19 @@ public struct TradeJournalApp: App {
                 }
             }
             .animation(.easeInOut(duration: 0.22), value: dataStore.isLoaded)
+            .task {
+                await dataStore.ensureHydrated()
+                SupabaseRealtimeService.shared.connect()
+            }
             .onChange(of: scenePhase) { newPhase in
                 if newPhase == .active {
+                    SupabaseRealtimeService.shared.connect()
                     Task { @MainActor in
                         AppNotificationCoordinator.shared.schedulePreSessionRoutines(timeZone: env.currentTimeZone)
                         AppNotificationCoordinator.shared.scheduleDailyJournalReview(trades: dataStore.trades, timeZone: env.currentTimeZone)
                     }
                 } else if newPhase == .background {
+                    SupabaseRealtimeService.shared.disconnect()
                     // Safe non-blocking background save protected by iOS UIBackgroundTask
                     dataStore.performSaveToDiskAsync(isBackgroundTrigger: true)
                 }

@@ -158,8 +158,9 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(supabaseAnonKey, forHTTPHeaderField: "apikey")
         
-        let token = accessToken ?? supabaseAnonKey
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let jwt = accessToken, !jwt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            request.setValue("Bearer \(jwt)", forHTTPHeaderField: "Authorization")
+        }
         
         if preferMerge {
             request.setValue("resolution=merge-duplicates", forHTTPHeaderField: "Prefer")

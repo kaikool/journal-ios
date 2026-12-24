@@ -39,7 +39,14 @@ public enum AppSecretsLoader {
             return val.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         
-        // 3. Check local AppSecrets.plist in main bundle (checks both Bundle.main.path and bundleURL)
+        // 3–5. Check bundled AppSecrets.plist, Info.plist, and ProcessInfo environment
+        return loadBundledSecret(named: key)
+    }
+    
+    /// Reads a secret directly from build-time sources (AppSecrets.plist / GitHub Secrets,
+    /// Info.plist, or process environment), bypassing cached Keychain and UserDefaults values.
+    private static func loadBundledSecret(named key: String) -> String? {
+        // Check local AppSecrets.plist in main bundle (checks both Bundle.main.path and bundleURL)
         let possiblePaths = [
             Bundle.main.path(forResource: "AppSecrets", ofType: "plist"),
             Bundle.main.bundleURL.appendingPathComponent("AppSecrets.plist").path
@@ -53,21 +60,24 @@ public enum AppSecretsLoader {
             }
         }
         
-        // 4. Check Bundle Info.plist
-        if let val = Bundle.main.infoDictionary?[key] as? String, !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // Check Bundle Info.plist
+        if let val = Bundle.main.infoDictionary?[key] as? String,
+           !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return val.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         
-        // 5. Check ProcessInfo Environment
-        if let env = ProcessInfo.processInfo.environment[key], !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // Check ProcessInfo Environment
+        if let env = ProcessInfo.processInfo.environment[key],
+           !env.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return env.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         
         return nil
     }
     
-    /// Automatically bootstraps bundled local secrets into Apple Keychain & UserDefaults on app launch
-    /// so the user doesn't have to manually enter anything in the UI.
+    /// Automatically bootstraps bundled local secrets into Apple Keychain & UserDefaults on app launch.
+    /// Prioritizes freshly bundled AppSecrets.plist (GitHub Secrets) over previously cached values so
+    /// installing an updated IPA automatically refreshes rotated keys; empty entries leave cached values intact.
     public static func bootstrapLocalSecretsToKeychain() {
         let mappings: [(envKey: String, kcKey: String)] = [
             ("SUPABASE_URL", "supabase_url"),
@@ -82,26 +92,26 @@ public enum AppSecretsLoader {
         ]
         
         for item in mappings {
-            if let localSecret = loadSecret(named: item.envKey, keychainKey: nil), !localSecret.isEmpty {
+            if let bundledSecret = loadBundledSecret(named: item.envKey), !bundledSecret.isEmpty {
                 // Sideloaded-safe storage: Always update UserDefaults fallback
-                UserDefaults.standard.set(localSecret, forKey: "bootstrapped_\(item.kcKey)")
+                UserDefaults.standard.set(bundledSecret, forKey: "bootstrapped_\(item.kcKey)")
                 
                 let existingInKeychain = KeychainManager.get(forKey: item.kcKey)
-                if existingInKeychain != localSecret {
-                    KeychainManager.set(localSecret, forKey: item.kcKey, syncAcrossDevices: true)
+                if existingInKeychain != bundledSecret {
+                    KeychainManager.set(bundledSecret, forKey: item.kcKey, syncAcrossDevices: true)
                     AppLogger.info("Bootstrap: Synced updated secret for '\(item.kcKey)' to Apple Keychain.")
                 }
             }
         }
         
-        // Bootstrap non-secret identifiers
-        if let oandaAcc = loadSecret(named: "OANDA_ACCOUNT_ID"), !oandaAcc.isEmpty {
+        // Bootstrap non-secret identifiers (preferring freshly bundled values)
+        if let oandaAcc = loadBundledSecret(named: "OANDA_ACCOUNT_ID"), !oandaAcc.isEmpty {
             UserDefaults.standard.set(oandaAcc, forKey: "oanda_account_id")
         }
-        if let exnAcc = loadSecret(named: "EXNESS_ACCOUNT_ID"), !exnAcc.isEmpty {
+        if let exnAcc = loadBundledSecret(named: "EXNESS_ACCOUNT_ID"), !exnAcc.isEmpty {
             UserDefaults.standard.set(exnAcc, forKey: "exness_account_id")
         }
-        if let exnHost = loadSecret(named: "EXNESS_HOST"), !exnHost.isEmpty {
+        if let exnHost = loadBundledSecret(named: "EXNESS_HOST"), !exnHost.isEmpty {
             UserDefaults.standard.set(exnHost, forKey: "exness_api_host")
         } else {
             let current = UserDefaults.standard.string(forKey: "exness_api_host")

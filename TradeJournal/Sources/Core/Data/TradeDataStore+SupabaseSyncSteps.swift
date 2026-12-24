@@ -55,7 +55,7 @@ extension TradeDataStore {
                         continue
                     }
 
-                    let isBrokerSynced = local.key.hasPrefix("the5ers_") || local.key.hasPrefix("ctrader_") || local.key.hasPrefix("exness_")
+                    let isBrokerSynced = local.key.hasPrefix("the5ers_") || local.key.hasPrefix("ctrader_") || local.key.hasPrefix("exness_") || local.key.hasPrefix("mt5_")
                     if isBrokerSynced {
                         var mutated = false
                         // If remote trade is closed with valid exit/P&L while local is still open or missing exit/P&L, adopt remote closed execution data

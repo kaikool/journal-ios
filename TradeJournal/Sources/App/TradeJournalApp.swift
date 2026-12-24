@@ -279,6 +279,7 @@ private struct InteractiveDrawerOverlay: View {
                     }
                 } : nil
         )
-        .allowsHitTesting(env.isDrawerOpen || dragOffset > 0 || !env.isDrawerOpen)
+        // Keep hit-testing enabled while closed so the 24pt left-edge strip can detect swipe-to-open gestures;
+        // the scrim itself disables hit-testing when closed.
     }
 }
