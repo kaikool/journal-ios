@@ -56,26 +56,16 @@ public final class AppNotificationCoordinator: ObservableObject {
             cancelNewsAlerts(prefix: "news_5m_")
         }
         
-        // 1. Resolve currencies from open positions (strict) or open positions + watchlist
+        // 1. Always monitor currencies from open positions and watchlist (defaulting to USD)
         var monitoredCurrencies = Set<String>()
-        if AppSettingsStore.shared.notifyNewsOnlyOpenTrades {
-            for t in activeTrades where t.status == .open {
-                monitoredCurrencies.formUnion(Self.relatedCurrencies(for: t.symbol))
-            }
-            if monitoredCurrencies.isEmpty {
-                cancelNewsAlerts()
-                return
-            }
-        } else {
-            for t in activeTrades where t.status == .open {
-                monitoredCurrencies.formUnion(Self.relatedCurrencies(for: t.symbol))
-            }
-            for s in watchlist {
-                monitoredCurrencies.formUnion(Self.relatedCurrencies(for: s))
-            }
-            if monitoredCurrencies.isEmpty {
-                monitoredCurrencies.insert("USD")
-            }
+        for t in activeTrades where t.status == .open {
+            monitoredCurrencies.formUnion(Self.relatedCurrencies(for: t.symbol))
+        }
+        for s in watchlist {
+            monitoredCurrencies.formUnion(Self.relatedCurrencies(for: s))
+        }
+        if monitoredCurrencies.isEmpty {
+            monitoredCurrencies.insert("USD")
         }
         
         let now = Date()

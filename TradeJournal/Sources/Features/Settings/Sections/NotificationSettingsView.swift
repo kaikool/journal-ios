@@ -8,7 +8,6 @@ public struct NotificationSettingsView: View {
     @State private var notifyHighImpactNews: Bool = AppSettingsStore.shared.notifyHighImpactNews
     @State private var notifyNews15m: Bool = AppSettingsStore.shared.notifyNews15m
     @State private var notifyNews5m: Bool = AppSettingsStore.shared.notifyNews5m
-    @State private var notifyNewsOnlyOpenTrades: Bool = AppSettingsStore.shared.notifyNewsOnlyOpenTrades
     @State private var notifyDisciplineTilt: Bool = AppSettingsStore.shared.notifyDisciplineTilt
     @State private var notifyMorningRoutine: Bool = AppSettingsStore.shared.notifyMorningRoutine
     @State private var notifyPreSessionLondon: Bool = AppSettingsStore.shared.notifyPreSessionLondon
@@ -128,19 +127,6 @@ public struct NotificationSettingsView: View {
                             } else {
                                 coordinator.cancelNewsAlerts(prefix: "news_5m_")
                             }
-                        }
-                        
-                        Divider().background(AppColors.border.opacity(0.4))
-                        
-                        AppToggleRow(
-                            "Filter by Open Trades & Watchlist",
-                            subtitle: "Only alerts for currencies matching your active exposure",
-                            icon: "line.3.horizontal.decrease.circle",
-                            isOn: $notifyNewsOnlyOpenTrades
-                        ) { val in
-                            AppSettingsStore.shared.notifyNewsOnlyOpenTrades = val
-                            coordinator.cancelNewsAlerts()
-                            rescheduleNewsRadar()
                         }
                     }
                 }
