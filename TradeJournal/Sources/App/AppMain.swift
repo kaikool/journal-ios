@@ -5,7 +5,6 @@ public struct TradeJournalApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var env = AppEnvironment.shared
     @StateObject private var dataStore = TradeDataStore.shared
-    @State private var isAppReady: Bool = false
     
     public init() {
         AppNotificationManager.shared.configure()

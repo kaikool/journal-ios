@@ -82,66 +82,6 @@ public final class SyncManager: ObservableObject {
     
     private var backgroundBackupTask: Task<Void, Never>? = nil
     private var activeSyncTask: Task<[SyncResult], Never>? = nil
-    private var lastAutoSyncDate: Date? = nil
-    
-    /// Starts periodic background timer - disabled to guarantee 120fps UI performance without main-thread jitter
-    public func startPeriodicAutoSync() {
-        stopPeriodicAutoSync()
-    }
-    
-    /// Stops periodic background timer
-    public func stopPeriodicAutoSync() {
-        // No-op: background timer permanently retired to prevent UI stutter
-    }
-    
-    /// Automatically synchronizes data in the background without blocking the UI.
-    public func autoSyncIfNeeded(cooldownSeconds: Double = 120, delaySeconds: Double = 3, force: Bool = false) {
-        guard !isSyncing else { return }
-        
-        let now = Date()
-        if !force, let last = lastAutoSyncDate, now.timeIntervalSince(last) < cooldownSeconds {
-            return
-        }
-        lastAutoSyncDate = now
-        
-        Task.detached(priority: .background) { [weak self] in
-            if delaySeconds > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
-            }
-            guard !Task.isCancelled else { return }
-            
-            var brokerUpdatesCount = 0
-            
-            // 1. Auto-sync Exness if configured
-            if ExnessService.shared.isConfigured {
-                let count = (try? await ExnessService.shared.syncTrades()) ?? 0
-                if count > 0 { brokerUpdatesCount += count }
-            }
-            
-            // 2. Auto-sync cTrader if configured
-            if await CTraderService.shared.isConfigured {
-                let dataStore = await TradeDataStore.shared
-                let res = try? await CTraderService.shared.syncWithTradeStore(dataStore: dataStore)
-                let cCount = (res?.dealsImported ?? 0) + (res?.tradesRebuilt ?? 0)
-                if cCount > 0 { brokerUpdatesCount += cCount }
-            }
-            
-            // 3. Auto-sync The5ers if configured
-            if The5ersService.shared.isConfigured {
-                let dataStore = await TradeDataStore.shared
-                let count = (try? await The5ersService.shared.syncWithTradeStore(dataStore: dataStore)) ?? 0
-                if count > 0 { brokerUpdatesCount += count }
-            }
-            
-            if brokerUpdatesCount > 0 {
-                await MainActor.run {
-                    TradeDataStore.shared.invalidatePerformanceCaches()
-                    TradeDataStore.shared.performSaveToDiskAsync()
-                    TradeDataStore.shared.objectWillChange.send()
-                }
-            }
-        }
-    }
     
     /// Cancels any in-progress sync operation across all registered providers
     @MainActor

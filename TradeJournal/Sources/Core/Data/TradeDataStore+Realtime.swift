@@ -29,9 +29,26 @@ extension TradeDataStore {
 
     /// Applies an incoming Realtime INSERT/UPDATE for an atomic execution fill.
     func applyRealtimeExecution(_ remote: Execution) {
-        var normalized = remote
-        if let matched = accounts.first(where: { $0.id.isEquivalentAccountId(to: remote.accountId) }) {
-            normalized.accountId = matched.id
+        let resolvedAccountId: String = accounts.first(where: { $0.id.isEquivalentAccountId(to: remote.accountId) })?.id ?? remote.accountId
+        let normalized: Execution
+        if resolvedAccountId == remote.accountId {
+            normalized = remote
+        } else {
+            normalized = Execution(
+                id: remote.id,
+                accountId: resolvedAccountId,
+                symbol: remote.symbol,
+                side: remote.side,
+                quantity: remote.quantity,
+                price: remote.price,
+                fee: remote.fee,
+                swap: remote.swap,
+                executedAt: remote.executedAt,
+                assetClass: remote.assetClass,
+                source: remote.source,
+                contentHash: remote.contentHash,
+                importMetadataJson: remote.importMetadataJson
+            )
         }
 
         if let idx = executions.firstIndex(where: {

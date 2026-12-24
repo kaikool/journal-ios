@@ -59,7 +59,6 @@ public final class AppEnvironment: ObservableObject {
     }
     
     // Production user identity management (isolated per device)
-    @Published public var isAuthenticated: Bool = true
     @Published public var currentUserId: String = AppEnvironment.resolvePersistentUserId()
     
     private static func resolvePersistentUserId() -> String {
