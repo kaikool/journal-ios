@@ -16,12 +16,22 @@ public final class AppNotificationCoordinator: ObservableObject {
     // MARK: - Internal Storage & Cooldown Tracking
     
     private let kNotificationHistoryKey = "app_notification_history_v1"
+    private let kLastTiltAlertTimeKey = "app_last_tilt_alert_time_v1"
     private var lastTiltAlertTime: Date? = nil
     private var lastMarketAlertTimes: [String: Date] = [:]
     private var scheduledEventKeys: Set<String> = []
     
     private init() {
+        let savedTiltTs = UserDefaults.standard.double(forKey: kLastTiltAlertTimeKey)
+        if savedTiltTs > 0 {
+            self.lastTiltAlertTime = Date(timeIntervalSince1970: savedTiltTs)
+        }
         loadHistory()
+    }
+    
+    public func cancelNewsAlerts(prefix: String = "news_") {
+        scheduledEventKeys = scheduledEventKeys.filter { !$0.hasPrefix(prefix) }
+        AppNotificationManager.shared.removeNotifications(withPrefix: prefix)
     }
     
     // MARK: - 1. Pillar 3: Economic News Radar (Forex Factory)
@@ -34,18 +44,27 @@ public final class AppNotificationCoordinator: ObservableObject {
         watchlist: [String],
         timeZone: TimeZone
     ) {
-        guard AppSettingsStore.shared.notifyHighImpactNews else { return }
+        guard AppSettingsStore.shared.notifyHighImpactNews else {
+            cancelNewsAlerts()
+            return
+        }
         
-        // 1. Resolve currencies from open positions and watchlist
+        if !AppSettingsStore.shared.notifyNews15m {
+            cancelNewsAlerts(prefix: "news_15m_")
+        }
+        if !AppSettingsStore.shared.notifyNews5m {
+            cancelNewsAlerts(prefix: "news_5m_")
+        }
+        
+        // 1. Resolve currencies from open positions (strict) or open positions + watchlist
         var monitoredCurrencies = Set<String>()
         if AppSettingsStore.shared.notifyNewsOnlyOpenTrades {
             for t in activeTrades where t.status == .open {
                 monitoredCurrencies.formUnion(Self.relatedCurrencies(for: t.symbol))
             }
             if monitoredCurrencies.isEmpty {
-                for s in watchlist {
-                    monitoredCurrencies.formUnion(Self.relatedCurrencies(for: s))
-                }
+                cancelNewsAlerts()
+                return
             }
         } else {
             for t in activeTrades where t.status == .open {
@@ -54,10 +73,9 @@ public final class AppNotificationCoordinator: ObservableObject {
             for s in watchlist {
                 monitoredCurrencies.formUnion(Self.relatedCurrencies(for: s))
             }
-        }
-        
-        if monitoredCurrencies.isEmpty {
-            monitoredCurrencies.insert("USD")
+            if monitoredCurrencies.isEmpty {
+                monitoredCurrencies.insert("USD")
+            }
         }
         
         let now = Date()
@@ -149,14 +167,18 @@ public final class AppNotificationCoordinator: ObservableObject {
         
         let t1Date = recent3[0].closedAt ?? recent3[0].openedAt
         let t3Date = recent3[2].closedAt ?? recent3[2].openedAt
+        // Only trigger for recent losses (most recent close within last 60 minutes)
+        guard now.timeIntervalSince(t1Date) <= 3600 else { return }
         let span = abs(t1Date.timeIntervalSince(t3Date))
         
         guard span <= 3600 else { return }
         
         lastTiltAlertTime = now
+        UserDefaults.standard.set(now.timeIntervalSince1970, forKey: kLastTiltAlertTimeKey)
         let minutes = max(1, Int(span / 60))
         let totalLoss = abs(recent3.reduce(Decimal(0)) { $0 + $1.netPnl })
-        let lossFormatted = Formatters.formatCurrency(totalLoss, currency: "USD")
+        let currency = AppEnvironment.shared.currentCurrency
+        let lossFormatted = Formatters.formatCurrency(totalLoss, currency: currency)
         
         let title = "[DISCIPLINE BREACH WARNING]"
         let subtitle = "3 Consecutive Losses Detected"
@@ -174,12 +196,9 @@ public final class AppNotificationCoordinator: ObservableObject {
     
     // MARK: - 3. Pillar 4: Routines (Pre-Session & Daily Journal Review)
     
-    /// Schedules routine reminders for morning preparation, London session, and New York session.
+    /// Schedules repeating daily routine reminders for morning preparation, London session, and New York session.
+    /// Removes any reminder whose toggle is disabled in Settings.
     public func schedulePreSessionRoutines(timeZone: TimeZone) {
-        let now = Date()
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = timeZone
-        
         // Morning Routine Checklist (08:00)
         if AppSettingsStore.shared.notifyMorningRoutine {
             scheduleDailyRoutine(
@@ -190,13 +209,14 @@ public final class AppNotificationCoordinator: ObservableObject {
                 subtitle: "Daily Trading Preparation",
                 body: "Review daily economic calendar, account risk limits, and define key technical watchlist zones before session opening.",
                 category: .preSessionRoutine,
-                cal: cal,
-                now: now,
+                timeZone: timeZone,
                 userInfo: ["type": "morning_routine"]
             )
+        } else {
+            AppNotificationManager.shared.removeNotification(identifier: "morning_routine_check")
         }
         
-        // London Session Reminder (13:45 VN / 15m before 14:00)
+        // London Session Reminder (13:45)
         if AppSettingsStore.shared.notifyPreSessionLondon {
             scheduleDailyRoutine(
                 id: "pre_session_london",
@@ -206,13 +226,14 @@ public final class AppNotificationCoordinator: ObservableObject {
                 subtitle: "Opening in 15 Minutes",
                 body: "London session opens in 15 minutes. Review key footprint POC levels, macroeconomic calendar, and pre-trade rules before placing opening orders.",
                 category: .preSessionRoutine,
-                cal: cal,
-                now: now,
+                timeZone: timeZone,
                 userInfo: ["type": "pre_session_london"]
             )
+        } else {
+            AppNotificationManager.shared.removeNotification(identifier: "pre_session_london")
         }
         
-        // New York Session Reminder (19:15 VN / 15m before 19:30)
+        // New York Session Reminder (19:15)
         if AppSettingsStore.shared.notifyPreSessionNewYork {
             scheduleDailyRoutine(
                 id: "pre_session_newyork",
@@ -222,10 +243,11 @@ public final class AppNotificationCoordinator: ObservableObject {
                 subtitle: "Opening in 15 Minutes",
                 body: "New York session opens in 15 minutes. Review key footprint POC levels, macroeconomic calendar, and pre-trade rules before placing opening orders.",
                 category: .preSessionRoutine,
-                cal: cal,
-                now: now,
+                timeZone: timeZone,
                 userInfo: ["type": "pre_session_newyork"]
             )
+        } else {
+            AppNotificationManager.shared.removeNotification(identifier: "pre_session_newyork")
         }
     }
     
@@ -259,7 +281,8 @@ public final class AppNotificationCoordinator: ObservableObject {
         let winCount = todayTrades.filter { $0.status == .win }.count
         let winRate = (Double(winCount) / Double(todayTrades.count)) * 100.0
         let netPnl = todayTrades.reduce(Decimal(0)) { $0 + $1.netPnl }
-        let netPnlStr = Formatters.formatPnL(netPnl, currency: "USD")
+        let currency = AppEnvironment.shared.currentCurrency
+        let netPnlStr = Formatters.formatPnL(netPnl, currency: currency)
         
         let title = "[END OF DAY JOURNAL REVIEW]"
         let subtitle = "Daily Performance Summary"
@@ -336,23 +359,18 @@ public final class AppNotificationCoordinator: ObservableObject {
         subtitle: String,
         body: String,
         category: NotificationCategory,
-        cal: Calendar,
-        now: Date,
+        timeZone: TimeZone,
         userInfo: [String: String] = [:]
     ) {
-        var comps = cal.dateComponents([.year, .month, .day], from: now)
-        comps.hour = hour
-        comps.minute = minute
-        comps.second = 0
-        guard let targetDate = cal.date(from: comps), targetDate > now else { return }
-        
-        AppNotificationManager.shared.scheduleNotification(
+        AppNotificationManager.shared.scheduleDailyNotification(
             id: id,
             title: title,
             subtitle: subtitle,
             body: body,
             categoryIdentifier: category.rawValue,
-            date: targetDate,
+            hour: hour,
+            minute: minute,
+            timeZone: timeZone,
             userInfo: userInfo
         )
     }

@@ -90,6 +90,11 @@ public struct NotificationSettingsView: View {
                         isOn: $notifyHighImpactNews
                     ) { val in
                         AppSettingsStore.shared.notifyHighImpactNews = val
+                        if val {
+                            rescheduleNewsRadar()
+                        } else {
+                            coordinator.cancelNewsAlerts()
+                        }
                     }
                     
                     if notifyHighImpactNews {
@@ -102,6 +107,11 @@ public struct NotificationSettingsView: View {
                             isOn: $notifyNews15m
                         ) { val in
                             AppSettingsStore.shared.notifyNews15m = val
+                            if val {
+                                rescheduleNewsRadar()
+                            } else {
+                                coordinator.cancelNewsAlerts(prefix: "news_15m_")
+                            }
                         }
                         
                         Divider().background(AppColors.border.opacity(0.4))
@@ -113,6 +123,11 @@ public struct NotificationSettingsView: View {
                             isOn: $notifyNews5m
                         ) { val in
                             AppSettingsStore.shared.notifyNews5m = val
+                            if val {
+                                rescheduleNewsRadar()
+                            } else {
+                                coordinator.cancelNewsAlerts(prefix: "news_5m_")
+                            }
                         }
                         
                         Divider().background(AppColors.border.opacity(0.4))
@@ -124,6 +139,8 @@ public struct NotificationSettingsView: View {
                             isOn: $notifyNewsOnlyOpenTrades
                         ) { val in
                             AppSettingsStore.shared.notifyNewsOnlyOpenTrades = val
+                            coordinator.cancelNewsAlerts()
+                            rescheduleNewsRadar()
                         }
                     }
                 }
@@ -153,6 +170,7 @@ public struct NotificationSettingsView: View {
                         isOn: $notifyMorningRoutine
                     ) { val in
                         AppSettingsStore.shared.notifyMorningRoutine = val
+                        coordinator.schedulePreSessionRoutines(timeZone: AppEnvironment.shared.currentTimeZone)
                     }
                     
                     Divider().background(AppColors.border.opacity(0.4))
@@ -164,6 +182,7 @@ public struct NotificationSettingsView: View {
                         isOn: $notifyPreSessionLondon
                     ) { val in
                         AppSettingsStore.shared.notifyPreSessionLondon = val
+                        coordinator.schedulePreSessionRoutines(timeZone: AppEnvironment.shared.currentTimeZone)
                     }
                     
                     Divider().background(AppColors.border.opacity(0.4))
@@ -175,6 +194,7 @@ public struct NotificationSettingsView: View {
                         isOn: $notifyPreSessionNewYork
                     ) { val in
                         AppSettingsStore.shared.notifyPreSessionNewYork = val
+                        coordinator.schedulePreSessionRoutines(timeZone: AppEnvironment.shared.currentTimeZone)
                     }
                     
                     Divider().background(AppColors.border.opacity(0.4))
@@ -186,6 +206,10 @@ public struct NotificationSettingsView: View {
                         isOn: $notifyDailyJournalReview
                     ) { val in
                         AppSettingsStore.shared.notifyDailyJournalReview = val
+                        coordinator.scheduleDailyJournalReview(
+                            trades: TradeDataStore.shared.trades,
+                            timeZone: AppEnvironment.shared.currentTimeZone
+                        )
                     }
                 }
             }
@@ -210,6 +234,15 @@ public struct NotificationSettingsView: View {
                 await manager.refreshAuthorizationStatus()
             }
         }
+    }
+    
+    private func rescheduleNewsRadar() {
+        coordinator.evaluateNewsRadar(
+            events: ForexFactoryService.shared.usdEvents,
+            activeTrades: TradeDataStore.shared.trades,
+            watchlist: MarketAlertEngine.shared.monitoredSymbols,
+            timeZone: AppEnvironment.shared.currentTimeZone
+        )
     }
     
     private func triggerTestAlert() {

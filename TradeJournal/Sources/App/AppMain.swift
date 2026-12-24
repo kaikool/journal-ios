@@ -31,6 +31,10 @@ public struct TradeJournalApp: App {
             .animation(.easeInOut(duration: 0.22), value: dataStore.isLoaded)
             .task {
                 await dataStore.ensureHydrated()
+                await AppNotificationManager.shared.refreshAuthorizationStatus()
+                if !AppNotificationManager.shared.isAuthorized {
+                    _ = await AppNotificationManager.shared.requestAuthorization()
+                }
                 SupabaseRealtimeService.shared.connect()
             }
             .onChange(of: scenePhase) { newPhase in

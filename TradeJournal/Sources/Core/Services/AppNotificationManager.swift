@@ -69,6 +69,56 @@ public final class AppNotificationManager: NSObject, ObservableObject, @unchecke
     
     // MARK: - Dispatching & Scheduling
     
+    /// Schedules a repeating daily local notification at a specific hour/minute in the given time zone.
+    public func scheduleDailyNotification(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        body: String,
+        categoryIdentifier: String? = nil,
+        badge: NSNumber? = nil,
+        hour: Int,
+        minute: Int,
+        timeZone: TimeZone,
+        userInfo: [AnyHashable: Any] = [:]
+    ) {
+        #if canImport(UserNotifications)
+        let content = UNMutableNotificationContent()
+        content.title = title
+        if let sub = subtitle, !sub.isEmpty {
+            content.subtitle = sub
+        }
+        content.body = body
+        content.sound = .default
+        if let b = badge {
+            content.badge = b
+        }
+        content.userInfo = userInfo
+        if let cat = categoryIdentifier {
+            content.categoryIdentifier = cat
+        }
+        
+        var comps = DateComponents()
+        comps.timeZone = timeZone
+        comps.hour = hour
+        comps.minute = minute
+        comps.second = 0
+        
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+        let request = UNNotificationRequest(
+            identifier: id,
+            content: content,
+            trigger: trigger
+        )
+        
+        UNUserNotificationCenter.current().add(request) { error in
+            if let err = error {
+                AppLogger.warning("Failed to schedule daily notification (\(id)): \(err.localizedDescription)")
+            }
+        }
+        #endif
+    }
+    
     /// Schedules a local notification to fire at a specific Date in the future
     public func scheduleNotification(
         id: String = UUID().uuidString,
@@ -179,6 +229,18 @@ public final class AppNotificationManager: NSObject, ObservableObject, @unchecke
         #endif
     }
     
+    public func removeNotifications(withPrefix prefix: String) {
+        #if canImport(UserNotifications)
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { requests in
+            let matching = requests.map(\.identifier).filter { $0.hasPrefix(prefix) }
+            if !matching.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: matching)
+            }
+        }
+        #endif
+    }
+    
     public func removeAllNotifications() {
         #if canImport(UserNotifications)
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
@@ -243,12 +305,10 @@ extension AppNotificationManager: UNUserNotificationCenterDelegate {
                 if type == "morning_routine" {
                     AppEnvironment.shared.selectedTab = .progress
                 } else {
-                    AppEnvironment.shared.selectedTab = .dashboard
-                    AppEnvironment.shared.requestAddTrade = true
+                    AppEnvironment.shared.selectedTab = .calendar
                 }
             case "DISCIPLINE_TILT":
                 AppEnvironment.shared.selectedTab = .dashboard
-                AppEnvironment.shared.requestAddTrade = true
             case "MARKET_STRUCTURE", "MARKET_ALERT":
                 AppEnvironment.shared.selectedTab = .trades
             default:
