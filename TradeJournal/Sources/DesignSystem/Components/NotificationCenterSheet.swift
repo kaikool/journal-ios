@@ -102,7 +102,7 @@ public struct NotificationCenterSheet: View {
         .buttonStyle(PlainButtonStyle())
     }
     
-    private func badgeStyle(for category: NotificationCategory) -> AppBadgeStyle {
+    private func badgeStyle(for category: NotificationCategory) -> AppBadge.Variant {
         switch category {
         case .disciplineTilt:
             return .loss
@@ -128,13 +128,11 @@ public struct NotificationCenterSheet: View {
                 env.requestOpenTodayJournal = true
             case .disciplineTilt:
                 env.selectedTab = .dashboard
-                env.requestAddTrade = true
             case .preSessionRoutine:
                 if item.userInfo["type"] == "morning_routine" {
                     env.selectedTab = .progress
                 } else {
-                    env.selectedTab = .dashboard
-                    env.requestAddTrade = true
+                    env.selectedTab = .calendar
                 }
             case .marketStructure:
                 env.selectedTab = .trades
