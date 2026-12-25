@@ -24,7 +24,40 @@ extension TradeDataStore {
             AppLogger.info("Supabase credentials not configured in settings, running in local-first mode.")
             return
         }
-        
+        guard SupabaseService.shared.hasAuthenticatedSession else {
+            AppLogger.info("Supabase configured but no authenticated session; skipping remote sync.")
+            if !isBackground {
+                await MainActor.run {
+                    self.lastSyncError = "Sign in to your Supabase account to sync data."
+                }
+            }
+            return
+        }
+        guard !persistenceRecoveryFailed else {
+            AppLogger.warning("Skipping Supabase sync because local persistence recovery failed.")
+            return
+        }
+
+        if let active = activeSupabaseSyncTask {
+            if !isBackground {
+                isSyncing = true
+                await active.value
+                isSyncing = false
+            } else {
+                await active.value
+            }
+            return
+        }
+
+        let task = Task { @MainActor [weak self] in
+            await self?.performSupabaseSync(isBackground: isBackground)
+        }
+        activeSupabaseSyncTask = task
+        await task.value
+        activeSupabaseSyncTask = nil
+    }
+
+    private func performSupabaseSync(isBackground: Bool) async {
         if !isBackground {
             await MainActor.run {
                 self.isSyncing = true
@@ -33,14 +66,13 @@ extension TradeDataStore {
         }
         defer {
             if !isBackground {
-                Task { @MainActor in
-                    self.isSyncing = false
-                }
+                self.isSyncing = false
             }
         }
         
         var ctx = SupabaseSyncContext()
 
+        await flushPendingRemoteDeletions()
         guard await syncSupabaseAccounts(&ctx), !Task.isCancelled else { return }
         guard await syncSupabaseTrades(&ctx), !Task.isCancelled else { return }
         guard await syncSupabaseExecutions(&ctx), !Task.isCancelled else { return }

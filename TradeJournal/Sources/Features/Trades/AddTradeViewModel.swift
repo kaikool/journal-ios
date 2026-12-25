@@ -102,6 +102,14 @@ public final class AddTradeViewModel: ObservableObject {
         }
 
         let targetAccId = accountId.isEmpty ? dataStore.selectedAccountId : accountId
+        guard !targetAccId.isEmpty, dataStore.accounts.contains(where: { $0.id == targetAccId }) else {
+            errorMessage = "Select a valid account before saving."
+            return
+        }
+        guard !dataStore.isSyncedAccount(targetAccId) else {
+            errorMessage = "This account is synced from your broker. Edit annotations on synced trades instead."
+            return
+        }
 
         dataStore.addManualTrade(
             accountId: targetAccId,

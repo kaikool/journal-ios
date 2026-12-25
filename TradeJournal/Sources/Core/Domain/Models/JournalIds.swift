@@ -143,7 +143,33 @@ extension String {
         hasPrefix("exness_") ? self : "exness_\(self)"
     }
     
+    public var brokerAccountPrefix: String? {
+        if hasPrefix("the5ers_") { return "the5ers_" }
+        if hasPrefix("ctrader_") { return "ctrader_" }
+        if hasPrefix("exness_") { return "exness_" }
+        return nil
+    }
+
+    /// Stable identity that preserves the broker namespace so `the5ers_123` and `ctrader_123`
+    /// never collapse into the same key.
+    public var normalizedAccountIdentity: String {
+        if let prefix = brokerAccountPrefix {
+            return prefix + cleanAccountId
+        }
+        return self
+    }
+
     public func isEquivalentAccountId(to other: String) -> Bool {
-        self.cleanAccountId == other.cleanAccountId
+        if self == other { return true }
+        if let lhsPrefix = brokerAccountPrefix, let rhsPrefix = other.brokerAccountPrefix {
+            return lhsPrefix == rhsPrefix && cleanAccountId == other.cleanAccountId
+        }
+        // Legacy unprefixed ids may still alias a single prefixed account, but two
+        // different broker-prefixed ids are never equivalent even with the same raw number.
+        return cleanAccountId == other.cleanAccountId
+    }
+
+    public var isMT5AccountIdentifier: Bool {
+        hasPrefix("mt5_") || hasPrefix("mt5-")
     }
 }

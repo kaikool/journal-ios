@@ -8,7 +8,7 @@ import Combine
 public final class SupabaseRealtimeService: ObservableObject {
     public static let shared = SupabaseRealtimeService()
 
-    public enum ConnectionState: String {
+    public enum ConnectionState: String, Equatable {
         case disconnected
         case connecting
         case connected
@@ -23,6 +23,8 @@ public final class SupabaseRealtimeService: ObservableObject {
     private var receiveTask: Task<Void, Never>? = nil
     private var heartbeatTask: Task<Void, Never>? = nil
     private var reconnectTask: Task<Void, Never>? = nil
+    private var joinRefreshTask: Task<Void, Never>? = nil
+    private var connectionGeneration: Int = 0
 
     private var messageRef: Int = 0
     private var reconnectAttempt: Int = 0
@@ -40,11 +42,17 @@ public final class SupabaseRealtimeService: ObservableObject {
 
     // MARK: - Public Lifecycle
 
-    /// Opens the Realtime WebSocket connection if Supabase credentials are configured.
+    /// Opens the Realtime WebSocket connection when Supabase is configured and a user is signed in.
     public func connect() {
         let service = SupabaseService.shared
         guard service.isConfigured else {
             AppLogger.debug("SupabaseRealtime: Skipping connect (Supabase not configured).")
+            if state != .disconnected { disconnect() }
+            return
+        }
+        guard service.hasAuthenticatedSession else {
+            AppLogger.debug("SupabaseRealtime: Skipping connect (no authenticated session).")
+            if state != .disconnected { disconnect() }
             return
         }
 
@@ -57,13 +65,15 @@ public final class SupabaseRealtimeService: ObservableObject {
         reconnectTask = nil
 
         guard let wsUrl = makeWebSocketURL(baseUrl: service.supabaseUrl, anonKey: service.supabaseAnonKey) else {
-            lastError = "Invalid Supabase URL for Realtime WebSocket."
+            lastError = "Invalid HTTPS Supabase URL for Realtime WebSocket."
             state = .disconnected
-            AppLogger.error("SupabaseRealtime: Could not construct WebSocket URL from '\(service.supabaseUrl)'.")
+            AppLogger.error("SupabaseRealtime: Could not construct secure WebSocket URL from '\(service.supabaseUrl)'.")
             return
         }
 
         tearDownSocketOnly()
+        connectionGeneration += 1
+        let generation = connectionGeneration
         state = reconnectAttempt > 0 ? .reconnecting : .connecting
         lastError = nil
 
@@ -73,15 +83,32 @@ public final class SupabaseRealtimeService: ObservableObject {
 
         AppLogger.info("SupabaseRealtime: Connecting to \(wsUrl.host ?? "supabase")...")
 
-        sendJoin(accessToken: service.accessToken)
         startHeartbeat()
         startReceiveLoop(task: task)
+
+        // Refresh the session before joining so the join payload always carries a current access token.
+        joinRefreshTask?.cancel()
+        joinRefreshTask = Task { @MainActor [weak self] in
+            await SupabaseService.shared.refreshSessionIfNeeded()
+            guard !Task.isCancelled, let self, !self.isManuallyStopped, self.connectionGeneration == generation else {
+                return
+            }
+            guard SupabaseService.shared.isConfigured, SupabaseService.shared.hasAuthenticatedSession,
+                  let token = SupabaseService.shared.accessToken?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !token.isEmpty else {
+                self.lastError = "No authenticated Supabase session for Realtime join."
+                self.disconnect()
+                return
+            }
+            self.sendJoin(accessToken: token)
+        }
     }
 
-    /// Cleanly disconnects (e.g. when app enters background) without scheduling reconnect.
+    /// Cleanly disconnects (e.g. when app enters background or user signs out) without scheduling reconnect.
     public func disconnect() {
         isManuallyStopped = true
         reconnectAttempt = 0
+        connectionGeneration += 1
         reconnectTask?.cancel()
         reconnectTask = nil
         tearDownSocketOnly()
@@ -92,20 +119,13 @@ public final class SupabaseRealtimeService: ObservableObject {
     // MARK: - Internal Helpers
 
     private func makeWebSocketURL(baseUrl: String, anonKey: String) -> URL? {
-        let trimmed = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard var components = URLComponents(string: trimmed) else { return nil }
+        guard let normalizedBase = SupabaseService.normalizeAndValidateHTTPSURL(baseUrl),
+              var components = URLComponents(string: normalizedBase),
+              let host = components.host, !host.isEmpty else { return nil }
 
-        switch components.scheme?.lowercased() {
-        case "https":
-            components.scheme = "wss"
-        case "http":
-            components.scheme = "ws"
-        case "wss", "ws":
-            break
-        default:
-            components.scheme = "wss"
-        }
+        // Only HTTPS project URLs are accepted; never downgrade HTTP or allow ws/http schemes.
+        guard components.scheme?.lowercased() == "https" else { return nil }
+        components.scheme = "wss"
 
         let cleanPath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         components.path = cleanPath.isEmpty ? "/realtime/v1/websocket" : "/\(cleanPath)/realtime/v1/websocket"
@@ -207,6 +227,8 @@ public final class SupabaseRealtimeService: ObservableObject {
     }
 
     private func tearDownSocketOnly() {
+        joinRefreshTask?.cancel()
+        joinRefreshTask = nil
         heartbeatTask?.cancel()
         heartbeatTask = nil
         receiveTask?.cancel()
@@ -229,6 +251,11 @@ public final class SupabaseRealtimeService: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(delaySeconds * 1_000_000_000))
             guard !Task.isCancelled, let self, !self.isManuallyStopped else { return }
             self.reconnectTask = nil
+            let service = SupabaseService.shared
+            guard service.isConfigured, service.hasAuthenticatedSession else {
+                self.disconnect()
+                return
+            }
             self.connect()
         }
     }
@@ -254,8 +281,9 @@ public final class SupabaseRealtimeService: ObservableObject {
                     lastError = nil
                     AppLogger.info("SupabaseRealtime: Subscribed to accounts, executions, and trades.")
                 } else {
-                    lastError = "Realtime join failed: \(status)"
-                    AppLogger.warning("SupabaseRealtime: Channel join status '\(status)'.")
+                    let reason = "Realtime join failed: \(status)"
+                    AppLogger.warning("SupabaseRealtime: Channel join status '\(status)'. Reconnecting...")
+                    handleDisconnect(reason: reason)
                 }
             }
         case "phx_error", "phx_close":

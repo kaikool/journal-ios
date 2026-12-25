@@ -15,10 +15,10 @@ public enum TradeDeduplicator {
     // MARK: - Executions
     
     public static func executionSemanticKey(for fill: Execution) -> String {
-        let cleanAcc = fill.accountId.cleanAccountId
+        let accountIdentity = fill.accountId.normalizedAccountIdentity
         let fillSec = Int64(fill.executedAt.timeIntervalSince1970.rounded())
         let symbol = AssetContractEngine.canonicalSymbol(fill.symbol)
-        return "\(cleanAcc)|\(symbol)|\(fill.side.rawValue)|\(fill.quantity)|\(fill.price)|\(fillSec)"
+        return "\(accountIdentity)|\(symbol)|\(fill.side.rawValue)|\(fill.quantity)|\(fill.price)|\(fillSec)"
     }
     
     /// Removes duplicate executions (same id, same content hash or same semantic signature).
@@ -29,7 +29,8 @@ public enum TradeDeduplicator {
         var cleaned: [Execution] = []
         
         for fill in executions {
-            if seenIds.contains(fill.id) || seenHashes.contains(fill.contentHash) {
+            let hashKey = fill.contentHash.isEmpty ? "" : fill.dedupKey
+            if seenIds.contains(fill.id) || (!hashKey.isEmpty && seenHashes.contains(hashKey)) {
                 continue
             }
             // Distinct MT5 deals are uniquely keyed by deal ticket (`mt5-<ticket>`), so simultaneous fills
@@ -42,7 +43,9 @@ public enum TradeDeduplicator {
                 seenSemantics.insert(semantic)
             }
             seenIds.insert(fill.id)
-            seenHashes.insert(fill.contentHash)
+            if !hashKey.isEmpty {
+                seenHashes.insert(hashKey)
+            }
             cleaned.append(fill)
         }
         return cleaned
@@ -58,7 +61,7 @@ public enum TradeDeduplicator {
         let exitStr = trade.avgExit.map { NSDecimalNumber(decimal: $0).stringValue } ?? "open"
         let pnlStr = NSDecimalNumber(decimal: trade.netPnl).stringValue
         let symbol = AssetContractEngine.canonicalSymbol(trade.symbol)
-        return "\(symbol)|\(trade.direction.rawValue)|\(openSec)|\(closedSec)|\(qtyStr)|\(entryStr)|\(exitStr)|\(pnlStr)"
+        return "\(trade.accountId.normalizedAccountIdentity)|\(symbol)|\(trade.direction.rawValue)|\(openSec)|\(closedSec)|\(qtyStr)|\(entryStr)|\(exitStr)|\(pnlStr)"
     }
     
     /// Removes duplicate trades. Trades carrying annotations and stable IDs win over bare ones.
@@ -69,19 +72,17 @@ public enum TradeDeduplicator {
             score(a) > score(b)
         }
         
-        // Track execution IDs owned by authoritative MT5 position trades (`mt5_<acc>_<posId>`)
-        // so any non-`mt5_` reconstructed duplicate built from those same `mt5-<ticket>` fills is dropped.
-        let mt5OwnedExecIds: Set<String> = Set(
+        // Accounts that already carry authoritative MT5 position rows (`mt5_<acc>_<posId>`).
+        let mt5BackedAccountIds: Set<String> = Set(
             sorted
-                .filter { $0.key.hasPrefix("mt5_") }
-                .flatMap { $0.executionIds }
-                .filter { $0.hasPrefix("mt5-") }
+                .filter { $0.isMT5Canonical }
+                .map { $0.accountId.normalizedAccountIdentity }
         )
-        
+
         var seenKeys = Set<String>()
         var seenSemantics = Set<String>()
         var cleaned: [Trade] = []
-        
+
         for trade in sorted {
             // Never keep legacy synthetic summary/midnight placeholder trades
             if trade.symbol == "ACCOUNT" || trade.key.contains("_midnight_") || trade.key.hasSuffix("_summary") {
@@ -90,10 +91,13 @@ public enum TradeDeduplicator {
             if seenKeys.contains(trade.key) {
                 continue
             }
-            
-            // Drop reconstructed non-mt5 duplicates that share MT5 deal tickets with an authoritative mt5_ trade
-            if !trade.key.hasPrefix("mt5_") &&
-               trade.executionIds.contains(where: { mt5OwnedExecIds.contains($0) }) {
+
+            // Drop reconstructed non-canonical duplicates built from MT5 EA fills on MT5-backed accounts.
+            // Manual/imported trades have non-`mt5-` execution IDs, so they are preserved.
+            let isMT5BackedAccount =
+                mt5BackedAccountIds.contains(trade.accountId.normalizedAccountIdentity) ||
+                trade.accountId.isMT5AccountIdentifier
+            if trade.isReconstructedMT5Ghost(onMT5BackedAccount: isMT5BackedAccount) {
                 continue
             }
             
@@ -101,7 +105,7 @@ public enum TradeDeduplicator {
             // must never be collapsed against each other by semantic similarity (e.g. rapid-fire MT5 orders).
             let hasExplicitTicketDiscriminator =
                 (trade.key.hasPrefix("the5ers_") && (trade.key.contains("|provider:") || trade.key.contains("|entry:"))) ||
-                trade.key.hasPrefix("mt5_")
+                trade.isMT5Canonical
             if !hasExplicitTicketDiscriminator {
                 let openSec = Int64(trade.openedAt.timeIntervalSince1970.rounded())
                 let closedSec = trade.closedAt.map { Int64($0.timeIntervalSince1970.rounded()) } ?? 0
@@ -110,8 +114,8 @@ public enum TradeDeduplicator {
                 let exitStr = trade.avgExit.map { NSDecimalNumber(decimal: $0).stringValue } ?? "open"
                 let pnlStr = NSDecimalNumber(decimal: trade.netPnl).stringValue
                 let symbol = AssetContractEngine.canonicalSymbol(trade.symbol)
-                let cleanAcc = trade.accountId.cleanAccountId
-                let baseSemantic = "\(cleanAcc)|\(symbol)|\(trade.direction.rawValue)"
+                let accountIdentity = trade.accountId.normalizedAccountIdentity
+                let baseSemantic = "\(accountIdentity)|\(symbol)|\(trade.direction.rawValue)"
                 let tailSemantic = "\(closedSec)|\(qtyStr)|\(entryStr)|\(exitStr)|\(pnlStr)"
                 let exactKey = "\(baseSemantic)|\(openSec)|\(tailSemantic)"
                 let prevSecKey = "\(baseSemantic)|\(openSec - 1)|\(tailSemantic)"

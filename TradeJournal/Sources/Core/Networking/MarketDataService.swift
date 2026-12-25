@@ -103,13 +103,11 @@ public final class MarketDataService: Sendable {
                         code: 404,
                         userInfo: [NSLocalizedDescriptionKey: "No candlestick data available on Binance for \(trade.symbol)."]
                     )
-                } else if !config.oandaApiKey.isEmpty || KeychainManager.get(forKey: "oanda_api_key") != nil || AppSecretsLoader.loadSecret(named: "OANDA_API_KEY") != nil {
-                    let effectiveKey = KeychainManager.get(forKey: "oanda_api_key") ?? AppSecretsLoader.loadSecret(named: "OANDA_API_KEY") ?? config.oandaApiKey
-                    let effectiveAcc = AppSettingsStore.shared.oandaAccountId ?? AppSecretsLoader.loadSecret(named: "OANDA_ACCOUNT_ID") ?? config.oandaAccountId
+                } else if let creds = effectiveOandaCredentials(config: config) {
                     let bars = try await fetchOandaBars(
                         symbol: trade.symbol,
-                        apiKey: effectiveKey,
-                        accountId: effectiveAcc,
+                        apiKey: creds.apiKey,
+                        accountId: creds.accountId,
                         environment: config.oandaEnvironment,
                         from: openTime,
                         to: closeTime,
@@ -285,13 +283,11 @@ public final class MarketDataService: Sendable {
                         code: 404,
                         userInfo: [NSLocalizedDescriptionKey: "No candlestick data available on Binance for \(cleanSymbol)."]
                     )
-                } else if !config.oandaApiKey.isEmpty || KeychainManager.get(forKey: "oanda_api_key") != nil || AppSecretsLoader.loadSecret(named: "OANDA_API_KEY") != nil {
-                    let effectiveKey = KeychainManager.get(forKey: "oanda_api_key") ?? AppSecretsLoader.loadSecret(named: "OANDA_API_KEY") ?? config.oandaApiKey
-                    let effectiveAcc = AppSettingsStore.shared.oandaAccountId ?? AppSecretsLoader.loadSecret(named: "OANDA_ACCOUNT_ID") ?? config.oandaAccountId
+                } else if let creds = effectiveOandaCredentials(config: config) {
                     let bars = try await fetchRecentOandaBars(
                         symbol: cleanSymbol,
-                        apiKey: effectiveKey,
-                        accountId: effectiveAcc,
+                        apiKey: creds.apiKey,
+                        accountId: creds.accountId,
                         environment: config.oandaEnvironment,
                         resolution: resolution,
                         count: canonicalFetchCount

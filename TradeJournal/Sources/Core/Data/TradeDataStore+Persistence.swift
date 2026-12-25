@@ -4,10 +4,33 @@ import Foundation
 import UIKit
 #endif
 
+/// Serializes disk writes so an older snapshot can never overwrite a newer one.
+private actor StoreDiskWriter {
+    static let shared = StoreDiskWriter()
+    private var latestGeneration: UInt64 = 0
+
+    func enqueue(
+        generation: UInt64,
+        store: TradeDataStore.PersistedStore,
+        primaryUrl: URL,
+        backupUrl: URL,
+        onFinish: @escaping @Sendable () -> Void
+    ) {
+        guard generation >= latestGeneration else {
+            onFinish()
+            return
+        }
+        latestGeneration = generation
+        TradeDataStore.writeStoreToDisk(store, primaryUrl: primaryUrl, backupUrl: backupUrl)
+        onFinish()
+    }
+}
+
 extension TradeDataStore {
     // MARK: - Local Persistence
     
     internal struct PersistedStore: Codable, Sendable {
+        static let currentSchemaVersion = 2
         let schemaVersion: Int?
         let accounts: [Account]
         let executions: [Execution]
@@ -35,12 +58,23 @@ extension TradeDataStore {
         let aiSettings: AiSettingsConfig?
         let deletedPlaybookIds: [String]?
         let deletedProgressRuleIds: [String]?
+        let pendingDeletedTradeKeys: [String]?
+        let pendingDeletedExecutionIds: [String]?
+        let pendingDeletedAccountIds: [String]?
+        var aiSettingsUpdatedAt: Date? = nil
+        var pendingDeletedNoteIds: [String]? = nil
+        var pendingDeletedJournalDates: [String]? = nil
+        var pendingDeletedAttachmentIds: [String]? = nil
+        var pendingDeletedAttachmentPaths: [String: String]? = nil
+        var pendingDeletedMissedTradeIds: [String]? = nil
+        var pendingDeletedPropAccountIds: [String]? = nil
+        var pendingDeletedPropEntryIds: [String]? = nil
     }
     
     /// Snapshots in-memory state into an immutable value-type instantly on the main actor (< 1ms).
     private func snapshotStore() -> PersistedStore {
         PersistedStore(
-            schemaVersion: 1,
+            schemaVersion: PersistedStore.currentSchemaVersion,
             accounts: accounts,
             executions: executions,
             trades: trades,
@@ -66,7 +100,18 @@ extension TradeDataStore {
             marketConnections: marketConnections,
             aiSettings: aiSettings,
             deletedPlaybookIds: Array(deletedPlaybookIds),
-            deletedProgressRuleIds: Array(deletedProgressRuleIds)
+            deletedProgressRuleIds: Array(deletedProgressRuleIds),
+            pendingDeletedTradeKeys: Array(pendingDeletedTradeKeys),
+            pendingDeletedExecutionIds: Array(pendingDeletedExecutionIds),
+            pendingDeletedAccountIds: Array(pendingDeletedAccountIds),
+            aiSettingsUpdatedAt: aiSettingsUpdatedAt,
+            pendingDeletedNoteIds: Array(pendingDeletedNoteIds),
+            pendingDeletedJournalDates: Array(pendingDeletedJournalDates),
+            pendingDeletedAttachmentIds: Array(pendingDeletedAttachmentIds),
+            pendingDeletedAttachmentPaths: pendingDeletedAttachmentPaths,
+            pendingDeletedMissedTradeIds: Array(pendingDeletedMissedTradeIds),
+            pendingDeletedPropAccountIds: Array(pendingDeletedPropAccountIds),
+            pendingDeletedPropEntryIds: Array(pendingDeletedPropEntryIds)
         )
     }
     
@@ -75,6 +120,10 @@ extension TradeDataStore {
     public func saveToDisk(immediate: Bool = false) {
         guard isLoaded else {
             AppLogger.warning("Skipping saveToDisk because store is not yet loaded.")
+            return
+        }
+        guard !persistenceRecoveryFailed else {
+            AppLogger.warning("Skipping saveToDisk because prior persisted state could not be recovered.")
             return
         }
         
@@ -95,7 +144,7 @@ extension TradeDataStore {
     /// Snapshots in-memory state and offloads JSON encoding and atomic disk I/O to a background thread.
     /// Uses iOS background task protection when triggered during app suspension.
     public func performSaveToDiskAsync(isBackgroundTrigger: Bool = false) {
-        guard isLoaded else { return }
+        guard isLoaded, !persistenceRecoveryFailed else { return }
         let store = snapshotStore()
         let primaryUrl = persistenceUrl
         let backupUrl = backupPersistenceUrl
@@ -112,22 +161,33 @@ extension TradeDataStore {
         }
         #endif
         
+        saveGeneration &+= 1
+        let generation = saveGeneration
+
         Task.detached(priority: .utility) {
-            Self.writeStoreToDisk(store, primaryUrl: primaryUrl, backupUrl: backupUrl)
-            #if os(iOS)
-            if backgroundTaskId != .invalid {
-                UIApplication.shared.endBackgroundTask(backgroundTaskId)
+            await StoreDiskWriter.shared.enqueue(
+                generation: generation,
+                store: store,
+                primaryUrl: primaryUrl,
+                backupUrl: backupUrl
+            ) {
+                #if os(iOS)
+                if backgroundTaskId != .invalid {
+                    UIApplication.shared.endBackgroundTask(backgroundTaskId)
+                }
+                #endif
             }
-            #endif
         }
     }
     
-    nonisolated private static func writeStoreToDisk(_ store: PersistedStore, primaryUrl: URL, backupUrl: URL) {
+    nonisolated fileprivate static func writeStoreToDisk(_ store: PersistedStore, primaryUrl: URL, backupUrl: URL) {
         do {
             let data = try JSONEncoder().encode(store)
             
-            // Maintain a backup copy of previous valid save if it exists
-            if FileManager.default.fileExists(atPath: primaryUrl.path) {
+            // Only rotate a decodable primary into backup so a corrupted file can never clobber a good backup.
+            if FileManager.default.fileExists(atPath: primaryUrl.path),
+               let existing = try? Data(contentsOf: primaryUrl),
+               (try? JSONDecoder().decode(PersistedStore.self, from: existing)) != nil {
                 try? FileManager.default.removeItem(at: backupUrl)
                 try? FileManager.default.copyItem(at: primaryUrl, to: backupUrl)
             }
@@ -144,7 +204,7 @@ extension TradeDataStore {
             do {
                 let data = try Data(contentsOf: primaryUrl)
                 let store = try JSONDecoder().decode(PersistedStore.self, from: data)
-                let hashes = Set(store.executions.map { $0.contentHash })
+                let hashes = Set(store.executions.filter { !$0.contentHash.isEmpty }.map(\.dedupKey))
                 return (store, hashes)
             } catch {
                 AppLogger.error("Failed to decode primary store at \(primaryUrl.path): \(error.localizedDescription)")
@@ -161,7 +221,7 @@ extension TradeDataStore {
             do {
                 let data = try Data(contentsOf: backupUrl)
                 let store = try JSONDecoder().decode(PersistedStore.self, from: data)
-                let hashes = Set(store.executions.map { $0.contentHash })
+                let hashes = Set(store.executions.filter { !$0.contentHash.isEmpty }.map(\.dedupKey))
                 AppLogger.info("Successfully recovered store from backup file (.bak).")
                 return (store, hashes)
             } catch {
@@ -187,6 +247,9 @@ extension TradeDataStore {
             
             if let result = decoded {
                 self.applyLoadedStore(result.store, executionHashes: result.hashes)
+            } else if FileManager.default.fileExists(atPath: url.path) || FileManager.default.fileExists(atPath: bakUrl.path) {
+                self.persistenceRecoveryFailed = true
+                AppLogger.error("No recoverable persisted store found; preserving existing files and skipping mutations.")
             }
             self.isLoaded = true
             self.postHydrationSetup()
@@ -200,6 +263,9 @@ extension TradeDataStore {
     public func loadFromDiskSync() {
         if let result = Self.decodeStoreFromDisk(primaryUrl: persistenceUrl, backupUrl: backupPersistenceUrl) {
             applyLoadedStore(result.store, executionHashes: result.hashes)
+        } else if FileManager.default.fileExists(atPath: persistenceUrl.path) || FileManager.default.fileExists(atPath: backupPersistenceUrl.path) {
+            persistenceRecoveryFailed = true
+            AppLogger.error("No recoverable persisted store found; preserving existing files and skipping mutations.")
         }
         isLoaded = true
         postHydrationSetup()
@@ -224,6 +290,16 @@ extension TradeDataStore {
         self.playbookAssessments = store.playbookAssessments ?? []
         self.deletedPlaybookIds = Set(store.deletedPlaybookIds ?? [])
         self.deletedProgressRuleIds = Set(store.deletedProgressRuleIds ?? [])
+        self.pendingDeletedTradeKeys = Set(store.pendingDeletedTradeKeys ?? [])
+        self.pendingDeletedExecutionIds = Set(store.pendingDeletedExecutionIds ?? [])
+        self.pendingDeletedAccountIds = Set(store.pendingDeletedAccountIds ?? [])
+        self.pendingDeletedNoteIds = Set(store.pendingDeletedNoteIds ?? [])
+        self.pendingDeletedJournalDates = Set(store.pendingDeletedJournalDates ?? [])
+        self.pendingDeletedAttachmentIds = Set(store.pendingDeletedAttachmentIds ?? [])
+        self.pendingDeletedAttachmentPaths = store.pendingDeletedAttachmentPaths ?? [:]
+        self.pendingDeletedMissedTradeIds = Set(store.pendingDeletedMissedTradeIds ?? [])
+        self.pendingDeletedPropAccountIds = Set(store.pendingDeletedPropAccountIds ?? [])
+        self.pendingDeletedPropEntryIds = Set(store.pendingDeletedPropEntryIds ?? [])
         self.calendarNotes = store.calendarNotes ?? [:]
         self.missedTrades = store.missedTrades ?? []
         let rawRules = store.progressRules ?? Self.defaultProgressRules
@@ -233,7 +309,10 @@ extension TradeDataStore {
         self.generalSettings = store.generalSettings ?? .default
         self.currencyConversion = store.currencyConversion ?? .default
         self.marketConnections = store.marketConnections ?? .default
+        self.isApplyingLoadedSettings = true
         self.aiSettings = store.aiSettings ?? .default
+        self.isApplyingLoadedSettings = false
+        self.aiSettingsUpdatedAt = store.aiSettingsUpdatedAt
         self.executionHashes = executionHashes
         invalidatePerformanceCaches()
         
@@ -241,32 +320,47 @@ extension TradeDataStore {
     }
     
     private func postHydrationSetup() {
+        if persistenceRecoveryFailed {
+            AppLogger.warning("Skipping post-hydration mutations; awaiting explicit recovery/reset.")
+            return
+        }
         if accounts.isEmpty {
             createInitialDefaultAccount()
-        } else if accounts.contains(where: { $0.id != "default-acc" }) {
-            accounts.removeAll(where: { $0.id == "default-acc" })
+        } else {
+            let defaultReferenced = trades.contains { $0.accountId == "default-acc" } ||
+                executions.contains { $0.accountId == "default-acc" } ||
+                propAccounts.contains { $0.journalAccountId == "default-acc" || $0.id == "default-acc" } ||
+                selectedAccountId == "default-acc"
+            if !defaultReferenced && accounts.contains(where: { $0.id != "default-acc" }) {
+                accounts.removeAll(where: { $0.id == "default-acc" })
+            }
         }
         
         if folders.isEmpty {
             folders = NotebookEngine.defaultSystemFolders
         }
-        if selectedAccountId == "default-acc" || selectedAccountId == "all" || !accounts.contains(where: { $0.id == selectedAccountId || TradeDataStore.isSameAccountId($0.id, selectedAccountId) }) {
-            selectedAccountId = mostRecentActiveAccount?.id ?? visibleAccounts.first?.id ?? accounts.first?.id ?? "default-acc"
+        if selectedAccountId != "all" && (selectedAccountId.isEmpty || !accounts.contains(where: { $0.id == selectedAccountId || TradeDataStore.isSameAccountId($0.id, selectedAccountId) })) {
+            selectedAccountId = mostRecentActiveAccount?.id ?? visibleAccounts.first?.id ?? accounts.first?.id ?? "all"
         }
         
-        // Rebuild trades for any accounts that have imported executions but no reconstructed trades
-        let accountsWithTrades = Set(trades.map { $0.accountId })
-        let accountsWithExecutions = Set(executions.map { $0.accountId })
-        for acc in accounts {
-            if !accountsWithTrades.contains(acc.id) && accountsWithExecutions.contains(acc.id) {
+        deduplicateAndCleanAccounts()
+        // Rebuild trades for non-MT5 accounts that have imported executions but no reconstructed trades.
+        for acc in accounts where !isMT5BackedAccount(acc.id) {
+            let hasTrades = trades.contains { accountMatches($0.accountId, acc.id) }
+            let hasExecutions = executions.contains { accountMatches($0.accountId, acc.id) }
+            if !hasTrades && hasExecutions {
                 rebuildAccount(accountId: acc.id)
             }
         }
         
-        deduplicateAndCleanAccounts()
+        let tradeCountBeforeDedup = trades.count
+        deduplicateTrades()
+        if trades.count != tradeCountBeforeDedup {
+            saveToDisk()
+        }
         refreshActiveAccountCache()
-        if selectedAccountId == "default-acc" || selectedAccountId == "all" || selectedAccountId.isEmpty || !accounts.contains(where: { $0.id == selectedAccountId || TradeDataStore.isSameAccountId($0.id, selectedAccountId) }) {
-            selectedAccountId = mostRecentActiveAccount?.id ?? visibleAccounts.first?.id ?? accounts.first?.id ?? "default-acc"
+        if selectedAccountId != "all" && (selectedAccountId.isEmpty || !accounts.contains(where: { $0.id == selectedAccountId || TradeDataStore.isSameAccountId($0.id, selectedAccountId) })) {
+            selectedAccountId = mostRecentActiveAccount?.id ?? visibleAccounts.first?.id ?? accounts.first?.id ?? "all"
         }
         // Automatically mine behavioral leaks across all trade history in the backend and sync into TraderProfile
         TraderBehaviorMiningEngine.mineAndSyncToProfile(dataStore: self)

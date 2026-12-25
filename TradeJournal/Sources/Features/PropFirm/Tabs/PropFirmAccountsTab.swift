@@ -5,7 +5,6 @@ extension PropFirmLedgerView {
     // MARK: - 2. Accounts Tab
     
     internal func accountCashSummary(account: PropAccountItem) -> CashSummaryResult {
-        let accClean = account.id.cleanAccountId
         let accCurr = account.currency.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
         
         let accMovements = movements.filter { mov in
@@ -16,8 +15,7 @@ extension PropFirmLedgerView {
                 return mAccId == account.id ||
                        mAccId == account.journalAccountId ||
                        TradeDataStore.isSameAccountId(mAccId, account.id) ||
-                       (account.journalAccountId.map { TradeDataStore.isSameAccountId(mAccId, $0) } ?? false) ||
-                       mAccId.cleanAccountId == accClean
+                       (account.journalAccountId.map { TradeDataStore.isSameAccountId(mAccId, $0) } ?? false)
             }
             return false
         }

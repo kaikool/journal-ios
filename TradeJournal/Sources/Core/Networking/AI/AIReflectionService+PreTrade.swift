@@ -22,7 +22,7 @@ extension AIReflectionService {
         sessionSummary: AIAccountSessionSummary?,
         conversationHistory: [AICoachMessage]?
     ) async -> [String] {
-        guard !groqKey.isEmpty else { return [] }
+        guard !groqKey.isEmpty, !Task.isCancelled else { return [] }
         async let worker1 = self.callModelSafe(
             endpoint: Self.groqEndpoint,
             apiKey: groqKey,
@@ -149,7 +149,7 @@ extension AIReflectionService {
         sessionSummary: AIAccountSessionSummary?,
         conversationHistory: [AICoachMessage]?
     ) async -> String? {
-        guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !Task.isCancelled else { return nil }
         do {
             return try await callOpenAiCompatible(
                 endpoint: endpoint,
@@ -167,6 +167,7 @@ extension AIReflectionService {
                 conversationHistory: conversationHistory
             )
         } catch {
+            if isCancellationError(error) { return nil }
             AppLogger.warning("Ensemble worker '\(model)' encountered error: \(error.localizedDescription)")
             return nil
         }
@@ -218,6 +219,7 @@ extension AIReflectionService {
             sessionSummary: sessionSummary,
             conversationHistory: nil
         )
+        if Task.isCancelled { throw CancellationError() }
         
         if validAnalyses.count >= 2 {
             let synthesisPrompt = AIPromptBuilder.buildCoachingEnsembleSynthesisPrompt(
@@ -236,6 +238,7 @@ extension AIReflectionService {
                 sessionSummary: sessionSummary,
                 conversationHistory: nil
             ) {
+                if Task.isCancelled { throw CancellationError() }
                 return synthesized
             }
         } else if let single = validAnalyses.first {
@@ -307,6 +310,7 @@ extension AIReflectionService {
             sessionSummary: sessionSummary,
             conversationHistory: conversationHistory
         )
+        if Task.isCancelled { throw CancellationError() }
         
         if validAnalyses.count >= 2 {
             let currentPriceStr = (m15Bars.last ?? h1Bars.last ?? h4Bars.last ?? d1Bars.last).map { Formatters.rawPrice($0.close) } ?? "Market Price"
@@ -373,6 +377,7 @@ extension AIReflectionService {
                 sessionSummary: nil,
                 conversationHistory: nil
             ) {
+                if Task.isCancelled { throw CancellationError() }
                 return synthesized
             }
         } else if let single = validAnalyses.first {

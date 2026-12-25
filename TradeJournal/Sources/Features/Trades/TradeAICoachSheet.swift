@@ -181,5 +181,8 @@ public struct TradeAICoachSheet: View {
         .task {
             await viewModel.onAppearLoad(dataStore: dataStore)
         }
+        .onDisappear {
+            viewModel.cancelAll()
+        }
     }
 }

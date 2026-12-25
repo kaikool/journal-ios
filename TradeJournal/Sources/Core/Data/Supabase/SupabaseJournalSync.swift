@@ -5,11 +5,7 @@ extension SupabaseService {
     
     public func fetchJournalDays() async throws -> [JournalNote] {
         guard isConfigured else { return [] }
-        let endpoint = "journal_days?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseJournalDayRecord.self, from: data)
+        let records = try await fetchPaginated(SupabaseJournalDayRecord.self, baseEndpoint: "journal_days", order: "date.asc")
         return records.map { $0.toJournalNote() }
     }
 
@@ -27,28 +23,18 @@ extension SupabaseService {
 
     public func deleteJournalDay(date: String) async throws {
         guard isConfigured else { return }
-        let endpoint = "journal_days?date=eq.\(date)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "journal_days?\(eqFilter("date", date))")
     }
     
     public func fetchSettings() async throws -> [JournalSettingRecord] {
         guard isConfigured else { return [] }
-        let endpoint = "settings?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        return decodeArray(JournalSettingRecord.self, from: data)
+        return try await fetchPaginated(JournalSettingRecord.self, baseEndpoint: "settings", order: "key.asc")
     }
     
     public func fetchSettings(prefix: String) async throws -> [JournalSettingRecord] {
         guard isConfigured else { return [] }
-        let endpoint = "settings?key=like.\(prefix)*&select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        return decodeArray(JournalSettingRecord.self, from: data)
+        let encodedPrefix = PostgrestEncoding.filterValue(prefix)
+        return try await fetchPaginated(JournalSettingRecord.self, baseEndpoint: "settings?key=like.\(encodedPrefix)*", order: "key.asc")
     }
     
     public func upsertSettings(_ items: [JournalSettingRecord]) async throws {

@@ -23,6 +23,8 @@ public struct EditManualTradeSheet: View {
     @State private var profitTargetText: String
     @State private var selectedPlaybookId: String
     @State private var ruleAssessments: [String: Bool] = [:]
+    @State private var initialRuleAssessments: [String: Bool] = [:]
+    @State private var didLoadAssessments: Bool = false
     @State private var rating: Int
     @State private var notes: String
     @State private var tags: [String]
@@ -84,11 +86,7 @@ public struct EditManualTradeSheet: View {
     }
     
     private var isSyncedTrade: Bool {
-        trade.accountId.hasPrefix("the5ers_") ||
-        trade.accountId.hasPrefix("ctrader_") ||
-        trade.key.hasPrefix("the5ers_") ||
-        trade.key.hasPrefix("ctrader_") ||
-        (dataStore.accounts.first(where: { $0.id == trade.accountId })?.kind == .sync)
+        dataStore.isSyncedTrade(trade)
     }
     
     private var accountName: String {
@@ -208,9 +206,14 @@ public struct EditManualTradeSheet: View {
         }
     
     private func loadExistingAssessments() {
+        guard !didLoadAssessments else { return }
+        didLoadAssessments = true
+        var loaded: [String: Bool] = [:]
         for assessment in dataStore.playbookAssessments where assessment.tradeKey == trade.key {
-            ruleAssessments[assessment.rule] = assessment.followed
+            loaded[assessment.rule] = assessment.followed
         }
+        initialRuleAssessments = loaded
+        ruleAssessments = loaded
     }
     
     // MARK: - 1. Asset & Direction Card
@@ -357,6 +360,18 @@ public struct EditManualTradeSheet: View {
         return false
     }
 
+    private func normalizedNotes(_ value: String?) -> String? {
+        guard let raw = value else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.hasPrefix("Position synced from") { return nil }
+        return trimmed
+    }
+
+    private func normalizedPlaybook(_ value: String?) -> String? {
+        guard let raw = value, !raw.isEmpty else { return nil }
+        return raw
+    }
+
     private func saveChanges() {
         guard isValid else {
             errorMessage = "Please enter valid symbol, quantity, and price."
@@ -364,59 +379,138 @@ public struct EditManualTradeSheet: View {
         }
         
         let cleanSymbol = symbol.uppercased().trimmingCharacters(in: .whitespaces)
-        let trimmedNote = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalNotes = (trimmedNote.isEmpty || trimmedNote.hasPrefix("Position synced from")) ? nil : trimmedNote
-        
-        if hasExecutionParametersChanged {
-            // Truly a manual trade whose financial fills were edited by the user
-            dataStore.updateManualTrade(
+        let finalNotes = normalizedNotes(notes)
+        let finalPlaybookId = normalizedPlaybook(selectedPlaybookId)
+
+        // Compare against the snapshot captured at presentation time so we only write
+        // fields the user actually edited. Everything else is merged from the freshest
+        // store copy (which may include concurrent Realtime/AI/user edits).
+        let originalQuantityText = Formatters.formatDecimalInput(trade.quantity, maxDecimals: 4)
+        let originalEntryPriceText = Formatters.formatDecimalInput(trade.avgEntry, maxDecimals: 5)
+        let originalExitPriceText = Formatters.formatDecimalInput(trade.avgExit, maxDecimals: 5)
+        let originalFeeText = Formatters.formatDecimalInput(trade.fees, maxDecimals: 2)
+        let originalStopLossText = Formatters.formatDecimalInput(trade.stopLoss, maxDecimals: 5)
+        let originalProfitTargetText = Formatters.formatDecimalInput(trade.profitTarget, maxDecimals: 5)
+        let originalIsClosed = trade.closedAt != nil || trade.avgExit != nil || trade.status.isClosed
+        let originalClosedAt = trade.closedAt ?? trade.openedAt
+        let originalNotes = normalizedNotes(trade.notes)
+        let originalPlaybookId = normalizedPlaybook(trade.playbookId)
+
+        let symbolEdited = trade.symbol != cleanSymbol
+        let directionEdited = trade.direction != direction
+        let quantityEdited = quantityText != originalQuantityText && quantity != trade.quantity
+        let entryPriceEdited = entryPriceText != originalEntryPriceText && entryPrice != trade.avgEntry
+        let feesEdited = feeText != originalFeeText && fee != trade.fees
+        let closedStateEdited = isClosed != originalIsClosed
+        let exitPriceEdited = closedStateEdited || (exitPriceText != originalExitPriceText && (isClosed ? exitPrice : nil) != trade.avgExit)
+        let closedAtEdited = closedStateEdited || abs(originalClosedAt.timeIntervalSince(closedAt)) > 2
+        let openedAtEdited = abs(trade.openedAt.timeIntervalSince(openedAt)) > 2
+
+        let notesEdited = finalNotes != originalNotes
+        let tagsEdited = tags != trade.tags
+        let mistakesEdited = mistakes != trade.mistakes
+        let ratingEdited = (rating > 0 ? rating : nil) != trade.rating
+        let stopLossEdited = stopLossText != originalStopLossText
+        let profitTargetEdited = profitTargetText != originalProfitTargetText
+        let playbookEdited = finalPlaybookId != originalPlaybookId
+        let annotationEdited = notesEdited || tagsEdited || mistakesEdited || ratingEdited ||
+            stopLossEdited || profitTargetEdited || playbookEdited
+
+        let changedRuleAssessments = ruleAssessments.filter { initialRuleAssessments[$0.key] != $0.value }
+        let executionChanged = !isSyncedTrade && (
+            symbolEdited || directionEdited || quantityEdited || entryPriceEdited ||
+            feesEdited || closedStateEdited || exitPriceEdited || closedAtEdited || openedAtEdited
+        )
+
+        guard let latest = dataStore.trades.first(where: { $0.key == trade.key }) else {
+            // The trade was deleted while this sheet was open; never recreate it implicitly.
+            dismiss()
+            return
+        }
+
+        if !executionChanged && !annotationEdited && changedRuleAssessments.isEmpty {
+            onSave?(latest)
+            dismiss()
+            return
+        }
+
+        let mergedNotes = notesEdited ? finalNotes : latest.notes
+        let mergedTags = tagsEdited ? tags : latest.tags
+        let mergedMistakes = mistakesEdited ? mistakes : latest.mistakes
+        let mergedRating = ratingEdited ? (rating > 0 ? rating : nil) : latest.rating
+        let mergedStopLoss = stopLossEdited ? stopLoss : latest.stopLoss
+        let mergedProfitTarget = profitTargetEdited ? profitTarget : latest.profitTarget
+        let mergedPlaybookId = playbookEdited ? finalPlaybookId : latest.playbookId
+        let mergedReviewedAt = annotationEdited ? Date() : latest.reviewedAt
+
+        var savedKey = trade.key
+        if executionChanged {
+            // Truly a manual trade whose financial fills were edited by the user.
+            // Preserve untouched execution fields from the freshest store copy.
+            let mergedExitPrice: Decimal? = (closedStateEdited || exitPriceEdited)
+                ? (isClosed ? exitPrice : nil)
+                : latest.avgExit
+            let mergedClosedAt: Date? = (closedStateEdited || closedAtEdited)
+                ? (isClosed ? closedAt : nil)
+                : latest.closedAt
+            let mergedSymbol = symbolEdited ? cleanSymbol : latest.symbol
+            let mergedDirection = directionEdited ? direction : latest.direction
+            let mergedQuantity = quantityEdited ? quantity : latest.quantity
+            let mergedEntryPrice = entryPriceEdited ? entryPrice : latest.avgEntry
+            let mergedFee = feesEdited ? fee : latest.fees
+            let mergedOpenedAt = openedAtEdited ? openedAt : latest.openedAt
+
+            savedKey = dataStore.updateManualTrade(
                 key: trade.key,
-                symbol: cleanSymbol,
-                direction: direction,
-                quantity: quantity,
-                entryPrice: entryPrice,
-                exitPrice: isClosed ? exitPrice : nil,
-                openedAt: openedAt,
-                closedAt: isClosed ? closedAt : nil,
-                fee: fee,
-                notes: finalNotes,
-                tags: tags,
-                mistakes: mistakes,
-                rating: rating > 0 ? rating : nil,
-                stopLoss: stopLoss,
-                profitTarget: profitTarget,
-                playbookId: selectedPlaybookId.isEmpty ? nil : selectedPlaybookId
+                symbol: mergedSymbol,
+                direction: mergedDirection,
+                quantity: mergedQuantity,
+                entryPrice: mergedEntryPrice,
+                exitPrice: mergedExitPrice,
+                openedAt: mergedOpenedAt,
+                closedAt: mergedClosedAt,
+                fee: mergedFee,
+                notes: mergedNotes,
+                tags: mergedTags,
+                mistakes: mergedMistakes,
+                rating: mergedRating,
+                stopLoss: mergedStopLoss,
+                profitTarget: mergedProfitTarget,
+                playbookId: mergedPlaybookId
             )
         } else {
             // Synced trade OR manual trade where only annotations/targets changed
             // Safely update annotations in-place WITHOUT touching executions or rebuilding account!
             dataStore.updateTradeAnnotations(
                 key: trade.key,
-                notes: finalNotes,
-                tags: tags,
-                mistakes: mistakes,
-                stopLoss: stopLoss,
-                profitTarget: profitTarget,
-                rating: rating > 0 ? rating : nil,
-                playbookId: selectedPlaybookId.isEmpty ? nil : selectedPlaybookId,
-                reviewedAt: Date()
+                notes: mergedNotes,
+                tags: mergedTags,
+                mistakes: mergedMistakes,
+                stopLoss: mergedStopLoss,
+                profitTarget: mergedProfitTarget,
+                rating: mergedRating,
+                playbookId: mergedPlaybookId,
+                reviewedAt: mergedReviewedAt
             )
+            savedKey = trade.key
         }
         
-        // Save rule assessments if playbook assigned
-        if !selectedPlaybookId.isEmpty {
-            for (rule, followed) in ruleAssessments {
+        // Save only rule assessments changed in this sheet. Rebuilt manual trades can get a new key.
+        if let assessmentPlaybookId = mergedPlaybookId, !assessmentPlaybookId.isEmpty {
+            for (rule, followed) in changedRuleAssessments {
                 dataStore.setRuleAssessment(
-                    tradeKey: trade.key,
-                    playbookId: selectedPlaybookId,
+                    tradeKey: savedKey,
+                    playbookId: assessmentPlaybookId,
                     rule: rule,
                     followed: followed
                 )
             }
         }
         
-        // Return updated trade (guaranteed matching key!)
-        if let updated = dataStore.trades.first(where: { $0.key == trade.key }) {
+        // Return updated trade using the resolved identity key.
+        if let updated = dataStore.trades.first(where: { $0.key == savedKey }) {
+            onSave?(updated)
+        } else if let updated = dataStore.trades.first(where: { $0.key == trade.key }) {
             onSave?(updated)
         }
         

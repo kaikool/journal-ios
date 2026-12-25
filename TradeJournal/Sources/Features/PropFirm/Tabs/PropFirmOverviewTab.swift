@@ -200,6 +200,12 @@ extension PropFirmLedgerView {
                             }
                         }()
                         
+                        if parsedTimeline.isEmpty {
+                            Text("Cumulative cash timeline is unavailable for the selected currency.")
+                                .font(AppTypography.caption)
+                                .foregroundStyle(AppColors.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
                         Chart {
                             RuleMark(y: .value("Zero", 0))
                                 .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
@@ -250,6 +256,7 @@ extension PropFirmLedgerView {
                             }
                         }
                         .frame(height: 180)
+                        }
                     }
                 }
             }

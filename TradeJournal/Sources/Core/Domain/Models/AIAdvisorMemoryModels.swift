@@ -99,4 +99,18 @@ public struct TraderAILesson: Codable, Identifiable, Sendable {
         self.lesson = lesson
         self.context = context
     }
+    
+    /// Stable lesson id derived from a trade key so re-running coaching updates the existing
+    /// lesson instead of appending duplicates. Uses FNV-1a (64-bit) for deterministic output.
+    public static func deterministicId(tradeKey: String, scope: String = "trade_ai_coach") -> String {
+        let input = "\(scope)|\(tradeKey)"
+        var hash: UInt64 = 14695981039346656037
+        for byte in input.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        let hex = String(hash, radix: 16)
+        let padded = String(repeating: "0", count: max(0, 16 - hex.count)) + hex
+        return "lesson_\(padded)"
+    }
 }

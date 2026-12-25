@@ -14,6 +14,7 @@ public struct Account: Identifiable, Codable, Equatable {
     public var visibleInJournal: Bool?
     public var propProgram: String?
     public let createdAt: Date
+    public var updatedAt: Date?
     
     public init(
         id: String = JournalIds.newId(),
@@ -28,7 +29,8 @@ public struct Account: Identifiable, Codable, Equatable {
         archivedAt: Date? = nil,
         visibleInJournal: Bool? = true,
         propProgram: String? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        updatedAt: Date? = nil
     ) {
         self.id = id
         self.name = name
@@ -43,6 +45,7 @@ public struct Account: Identifiable, Codable, Equatable {
         self.visibleInJournal = visibleInJournal
         self.propProgram = propProgram
         self.createdAt = createdAt
+        self.updatedAt = updatedAt
     }
 }
 

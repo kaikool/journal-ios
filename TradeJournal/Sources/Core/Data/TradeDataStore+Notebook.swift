@@ -15,7 +15,11 @@ extension TradeDataStore {
         saveToDisk()
         Task {
             if SupabaseService.shared.isConfigured {
-                try? await SupabaseService.shared.upsertFolders([folder])
+                do {
+                    try await SupabaseService.shared.upsertFolders([folder])
+                } catch {
+                    AppLogger.warning("Supabase folder creation upload deferred for \(folder.id): \(error.localizedDescription)")
+                }
             }
         }
         return folder
@@ -28,20 +32,40 @@ extension TradeDataStore {
         if let f = folders.first(where: { $0.id == id }) {
             Task {
                 if SupabaseService.shared.isConfigured {
-                    try? await SupabaseService.shared.upsertFolders([f])
+                    do {
+                        try await SupabaseService.shared.upsertFolders([f])
+                    } catch {
+                        AppLogger.warning("Supabase folder rename upload deferred for \(id): \(error.localizedDescription)")
+                    }
                 }
             }
         }
     }
     
     public func deleteFolder(id: String) throws {
+        let affectedNoteIds = Set(notebookNotes.filter { $0.folderId == id }.map(\.id))
         let (updatedFolders, updatedNotes) = try NotebookEngine.deleteFolder(id: id, folders: folders, notes: notebookNotes)
         self.folders = updatedFolders
         self.notebookNotes = updatedNotes
         saveToDisk(immediate: true)
+        let deletedFolder = updatedFolders.first(where: { $0.id == id })
+        let movedNotes = updatedNotes.filter { affectedNoteIds.contains($0.id) }
         Task {
             if SupabaseService.shared.isConfigured {
-                try? await SupabaseService.shared.deleteFolder(id: id)
+                if let deletedFolder {
+                    do {
+                        try await SupabaseService.shared.upsertFolders([deletedFolder])
+                    } catch {
+                        AppLogger.warning("Supabase folder delete upload deferred for \(id): \(error.localizedDescription)")
+                    }
+                }
+                if !movedNotes.isEmpty {
+                    do {
+                        try await SupabaseService.shared.upsertNotes(movedNotes)
+                    } catch {
+                        AppLogger.warning("Supabase moved note upload deferred: \(error.localizedDescription)")
+                    }
+                }
             }
         }
     }
@@ -68,7 +92,11 @@ extension TradeDataStore {
         saveToDisk()
         Task {
             if SupabaseService.shared.isConfigured {
-                try? await SupabaseService.shared.upsertNotes([note])
+                do {
+                    try await SupabaseService.shared.upsertNotes([note])
+                } catch {
+                    AppLogger.warning("Supabase note creation upload deferred for \(note.id): \(error.localizedDescription)")
+                }
             }
         }
         return note
@@ -96,7 +124,11 @@ extension TradeDataStore {
         saveToDisk()
         Task {
             if SupabaseService.shared.isConfigured {
-                try? await SupabaseService.shared.upsertNotes([note])
+                do {
+                    try await SupabaseService.shared.upsertNotes([note])
+                } catch {
+                    AppLogger.warning("Supabase note update upload deferred for \(note.id): \(error.localizedDescription)")
+                }
             }
         }
         return note
@@ -104,10 +136,17 @@ extension TradeDataStore {
     
     public func deleteNote(id: String) {
         self.notebookNotes = NotebookEngine.deleteNote(id: id, notes: notebookNotes)
+        pendingDeletedNoteIds.insert(id)
         saveToDisk(immediate: true)
         Task {
             if SupabaseService.shared.isConfigured {
-                try? await SupabaseService.shared.deleteNote(id: id)
+                do {
+                    try await SupabaseService.shared.deleteNote(id: id)
+                    pendingDeletedNoteIds.remove(id)
+                    saveToDisk()
+                } catch {
+                    AppLogger.warning("Remote note deletion deferred for \(id): \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -118,12 +157,17 @@ extension TradeDataStore {
             deleteCalendarNote(for: date)
             return
         }
+        pendingDeletedJournalDates.remove(date)
         self.journalDays[date] = note
         let jNote = JournalNote(date: date, content: note, updatedAt: Date())
         self.calendarNotes[date] = jNote
         saveToDisk()
         Task {
-            try? await SupabaseService.shared.upsertJournalDay(jNote)
+            do {
+                try await SupabaseService.shared.upsertJournalDay(jNote)
+            } catch {
+                AppLogger.warning("Journal day note upload deferred for \(date): \(error.localizedDescription)")
+            }
         }
     }
     
@@ -155,20 +199,32 @@ extension TradeDataStore {
             deleteCalendarNote(for: note.date)
             return
         }
+        pendingDeletedJournalDates.remove(note.date)
         calendarNotes[note.date] = note
         journalDays[note.date] = note.content
         saveToDisk()
         Task {
-            try? await SupabaseService.shared.upsertJournalDay(note)
+            do {
+                try await SupabaseService.shared.upsertJournalDay(note)
+            } catch {
+                AppLogger.warning("Calendar note upload deferred for \(note.date): \(error.localizedDescription)")
+            }
         }
     }
     
     public func deleteCalendarNote(for date: String) {
         calendarNotes.removeValue(forKey: date)
         journalDays.removeValue(forKey: date)
+        pendingDeletedJournalDates.insert(date)
         saveToDisk(immediate: true)
         Task {
-            try? await SupabaseService.shared.deleteJournalDay(date: date)
+            do {
+                try await SupabaseService.shared.deleteJournalDay(date: date)
+                pendingDeletedJournalDates.remove(date)
+                saveToDisk()
+            } catch {
+                AppLogger.warning("Remote calendar note deletion deferred for \(date): \(error.localizedDescription)")
+            }
         }
     }
     
@@ -223,12 +279,16 @@ extension TradeDataStore {
         
         if SupabaseService.shared.isConfigured {
             Task {
-                try? await SupabaseService.shared.uploadAttachmentFile(
-                    storagePath: relativePath,
-                    data: data,
-                    mime: validation.mime
-                )
-                try? await SupabaseService.shared.upsertAttachments([attachment])
+                do {
+                    try await SupabaseService.shared.uploadAttachmentFile(
+                        storagePath: relativePath,
+                        data: data,
+                        mime: validation.mime
+                    )
+                    try await SupabaseService.shared.upsertAttachments([attachment])
+                } catch {
+                    AppLogger.warning("Supabase attachment upload deferred for \(attId): \(error.localizedDescription)")
+                }
             }
         }
         
@@ -259,11 +319,27 @@ extension TradeDataStore {
         let fileUrl = attachmentsBaseUrl.appendingPathComponent(att.storagePath)
         try? FileManager.default.removeItem(at: fileUrl)
         attachments.remove(at: index)
+        pendingDeletedAttachmentIds.insert(att.id)
+        pendingDeletedAttachmentPaths[att.id] = att.storagePath
         saveToDisk(immediate: true)
         
         if SupabaseService.shared.isConfigured {
             Task {
-                try? await SupabaseService.shared.deleteAttachmentFile(storagePath: att.storagePath)
+                do {
+                    try await SupabaseService.shared.deleteAttachmentRecord(id: att.id)
+                    if !att.storagePath.isEmpty {
+                        do {
+                            try await SupabaseService.shared.deleteAttachmentFile(storagePath: att.storagePath)
+                        } catch {
+                            AppLogger.warning("Remote attachment file deletion deferred for \(att.id): \(error.localizedDescription)")
+                        }
+                    }
+                    pendingDeletedAttachmentIds.remove(att.id)
+                    pendingDeletedAttachmentPaths.removeValue(forKey: att.id)
+                    saveToDisk()
+                } catch {
+                    AppLogger.warning("Remote attachment deletion deferred for \(att.id): \(error.localizedDescription)")
+                }
             }
         }
     }

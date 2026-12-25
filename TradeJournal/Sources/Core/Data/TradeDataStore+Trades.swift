@@ -15,20 +15,18 @@ extension TradeDataStore {
             result = trades.filter { trade in
                 if trade.symbol == "ACCOUNT" { return false }
                 if visibleIds.contains(trade.accountId) { return true }
-                let clean = trade.accountId.cleanAccountId
-                if visibleIds.contains(clean) ||
-                   visibleIds.contains(trade.accountId.the5ersCanonicalId) ||
-                   visibleIds.contains(trade.accountId.ctraderCanonicalId) ||
-                   visibleIds.contains(trade.accountId.exnessCanonicalId) {
-                    return true
-                }
-                return false
+                return visibleIds.contains(resolvedAccountId(for: trade.accountId))
             }
         } else {
             let selId = selectedAccountId
+            let selResolved = resolvedAccountId(for: selId)
+            let selPropJournal = propAccounts.first(where: { $0.id == selId || $0.id.isEquivalentAccountId(to: selId) })?.journalAccountId
             result = trades.filter { trade in
                 guard trade.symbol != "ACCOUNT" else { return false }
-                return trade.accountId == selId || TradeDataStore.isSameAccountId(trade.accountId, selId)
+                if trade.accountId == selId || trade.accountId == selResolved { return true }
+                if accountMatches(trade.accountId, selId) { return true }
+                if let journal = selPropJournal, accountMatches(trade.accountId, journal) { return true }
+                return false
             }
         }
         _cachedFilteredTrades = result
@@ -37,7 +35,39 @@ extension TradeDataStore {
     }
     
     public var existingHashesForSelectedAccount: Set<String> {
-        Set(executions.filter { $0.accountId == selectedAccountId }.map { $0.contentHash })
+        Set(executions.filter { accountMatches($0.accountId, selectedAccountId) }.map { $0.contentHash })
+    }
+
+    /// Account whose trades are authoritative from the MT5 EA fills/rows and must never be rebuilt locally.
+    func isMT5BackedAccount(_ accountId: String) -> Bool {
+        if accountId.isMT5AccountIdentifier { return true }
+        if trades.contains(where: { $0.isMT5Canonical && $0.accountId == accountId }) { return true }
+        if executions.contains(where: { $0.id.hasPrefix("mt5-") && $0.accountId == accountId }) { return true }
+        let resolved = resolvedAccountId(for: accountId)
+        if resolved != accountId {
+            if trades.contains(where: { $0.isMT5Canonical && $0.accountId == resolved }) { return true }
+            if executions.contains(where: { $0.id.hasPrefix("mt5-") && $0.accountId == resolved }) { return true }
+        }
+        return false
+    }
+
+    /// Synced broker/EA accounts only allow annotation edits; financial fills and trade creation stay external.
+    public func isSyncedAccount(_ accountId: String) -> Bool {
+        let resolved = resolvedAccountId(for: accountId)
+        if accountId.hasPrefix("the5ers_") || accountId.hasPrefix("ctrader_") || accountId.hasPrefix("exness_") ||
+            resolved.hasPrefix("the5ers_") || resolved.hasPrefix("ctrader_") || resolved.hasPrefix("exness_") {
+            return true
+        }
+        if accounts.first(where: { $0.id == accountId || $0.id == resolved })?.kind == .sync { return true }
+        return isMT5BackedAccount(resolved)
+    }
+
+    public func isSyncedTrade(_ trade: Trade) -> Bool {
+        isSyncedAccount(trade.accountId) ||
+        trade.isMT5Canonical ||
+        trade.key.hasPrefix("the5ers_") ||
+        trade.key.hasPrefix("ctrader_") ||
+        trade.key.hasPrefix("exness_")
     }
     
     /// Currency of every known account, keyed by account id.
@@ -46,7 +76,6 @@ extension TradeDataStore {
         var map: [String: String] = [:]
         for account in accounts {
             map[account.id] = account.currency.uppercased()
-            map[account.id.cleanAccountId] = account.currency.uppercased()
         }
         return map
     }
@@ -65,7 +94,8 @@ extension TradeDataStore {
         if let account = accounts.first(where: { $0.id == accountId }) {
             return account.currency.uppercased()
         }
-        if let account = accounts.first(where: { $0.id.cleanAccountId == accountId.cleanAccountId }) {
+        let resolved = resolvedAccountId(for: accountId)
+        if let account = accounts.first(where: { $0.id == resolved || $0.id.isEquivalentAccountId(to: accountId) }) {
             return account.currency.uppercased()
         }
         return currencyConversion.reportingCurrency
@@ -73,16 +103,45 @@ extension TradeDataStore {
     
     /// Imports new fills for an account and triggers reconstruction
     public func importExecutions(accountId: String, newExecutions: [Execution]) {
+        let targetId = resolvedAccountId(for: accountId)
+        guard accounts.contains(where: { $0.id == targetId }) else {
+            AppLogger.warning("Refusing import into unknown account \(accountId).")
+            return
+        }
+        guard !isSyncedAccount(targetId) else {
+            AppLogger.warning("Refusing execution import into synced account \(targetId).")
+            return
+        }
+        let normalizedFills: [Execution] = newExecutions.map { fill in
+            guard fill.accountId != targetId else { return fill }
+            return Execution(
+                id: fill.id,
+                accountId: targetId,
+                symbol: fill.symbol,
+                side: fill.side,
+                quantity: fill.quantity,
+                price: fill.price,
+                fee: fill.fee,
+                swap: fill.swap,
+                executedAt: fill.executedAt,
+                assetClass: fill.assetClass,
+                source: fill.source,
+                contentHash: fill.contentHash,
+                importMetadataJson: fill.importMetadataJson
+            )
+        }
         let existingIds = Set(executions.map { $0.id })
-        let existingHashes = executionHashes.union(executions.map { $0.contentHash })
+        let existingHashes = executionHashes.union(executions.filter { !$0.contentHash.isEmpty }.map(\.dedupKey))
         
-        let uniqueNew = newExecutions.filter { fill in
-            if existingIds.contains(fill.id) || existingHashes.contains(fill.contentHash) {
+        let uniqueNew = normalizedFills.filter { fill in
+            let fillHashKey = fill.contentHash.isEmpty ? "" : fill.dedupKey
+            if existingIds.contains(fill.id) || (!fillHashKey.isEmpty && existingHashes.contains(fillHashKey)) {
                 return false
             }
-            // Check semantic duplicate in existing executions
+            // Check semantic duplicate against fills in the same account
             let semantic = TradeDeduplicator.executionSemanticKey(for: fill)
             let isDuplicate = executions.contains { existing in
+                accountMatches(existing.accountId, targetId) &&
                 TradeDeduplicator.executionSemanticKey(for: existing) == semantic
             }
             return !isDuplicate
@@ -90,8 +149,8 @@ extension TradeDataStore {
         
         guard !uniqueNew.isEmpty else {
             AppLogger.info("No new unique executions to import.")
-            if trades.filter({ $0.accountId == accountId }).isEmpty && !executions.filter({ $0.accountId == accountId }).isEmpty {
-                rebuildAccount(accountId: accountId)
+            if !trades.contains(where: { accountMatches($0.accountId, targetId) }) && executions.contains(where: { accountMatches($0.accountId, targetId) }) {
+                rebuildAccount(accountId: targetId)
                 deduplicateTrades()
                 invalidatePerformanceCaches()
                 saveToDisk(immediate: true)
@@ -101,15 +160,17 @@ extension TradeDataStore {
         }
         
         for fill in uniqueNew {
-            executionHashes.insert(fill.contentHash)
+            if !fill.contentHash.isEmpty {
+                executionHashes.insert(fill.dedupKey)
+            }
             executions.append(fill)
         }
         
         deduplicateExecutions()
-        rebuildAccount(accountId: accountId)
+        rebuildAccount(accountId: targetId)
         deduplicateTrades()
         saveToDisk(immediate: true)
-        AppLogger.info("Imported \(uniqueNew.count) executions for account \(accountId). Rebuilt \(trades.count) trades.")
+        AppLogger.info("Imported \(uniqueNew.count) executions for account \(targetId). Rebuilt \(trades.count) trades.")
     }
     
     /// Deduplicates executions by ID, contentHash, and semantic execution attributes
@@ -118,7 +179,7 @@ extension TradeDataStore {
         if cleaned.count != executions.count {
             AppLogger.info("Deduplicated executions from \(executions.count) down to \(cleaned.count)")
             self.executions = cleaned
-            self.executionHashes = Set(cleaned.map { $0.contentHash })
+            self.executionHashes = Set(cleaned.filter { !$0.contentHash.isEmpty }.map(\.dedupKey))
         }
     }
     
@@ -133,76 +194,61 @@ extension TradeDataStore {
         }
     }
 
-    /// Universal invariant auto-healing: Scans all trades in memory.
-    /// 1. If netPnl == 0 but entry and exit price are valid, recalculates contract P&L via AssetContractEngine.
-    /// 2. If netPnl > 0 and status != .win, restores status to .win.
-    /// 3. If netPnl < 0 and status != .loss, restores status to .loss.
-    /// 4. Synchronizes healed trades to persistent storage and Supabase in background without losing any user notes, tags, or playbooks.
+    /// Universal invariant auto-healing: aligns trade status with the stored net P&L without
+    /// re-deriving financial P&L from prices (authoritative broker values must be preserved).
     public func healAndSanitizeAllTrades() {
         var mutated = false
-        var healedTradesToSync: [Trade] = []
+        var healedCount = 0
+        let mt5BackedAccountIds = Set(
+            trades.filter { $0.isMT5Canonical }.map { $0.accountId.normalizedAccountIdentity } +
+            executions.filter { $0.id.hasPrefix("mt5-") }.map { $0.accountId.normalizedAccountIdentity }
+        )
 
         for i in 0..<trades.count {
-            // Never overwrite authoritative MT5 EA-synced P&L or status with contract estimates
-            if trades[i].key.hasPrefix("mt5_") {
+            // Never overwrite authoritative MT5 EA-synced P&L or status
+            let trade = trades[i]
+            if trade.isMT5Canonical ||
+               trade.usesMT5Fills ||
+               trade.accountId.isMT5AccountIdentifier ||
+               mt5BackedAccountIds.contains(trade.accountId.normalizedAccountIdentity) {
                 continue
             }
             if trades[i].status.isClosed {
-                if trades[i].netPnl == 0, let exitP = trades[i].avgExit, exitP > 0, trades[i].avgEntry > 0 {
-                    let calcPnl = AssetContractEngine.calculateGrossPnl(
-                        symbol: trades[i].symbol,
-                        direction: trades[i].direction,
-                        quantity: trades[i].quantity,
-                        entryPrice: trades[i].avgEntry,
-                        exitPrice: exitP
-                    )
-                    if calcPnl != 0 {
-                        trades[i].grossPnl = calcPnl
-                        trades[i].netPnl = calcPnl
-                        mutated = true
-                    }
-                }
-
                 let correctStatus: TradeStatus = trades[i].netPnl > 0 ? .win : (trades[i].netPnl < 0 ? .loss : .breakeven)
                 if trades[i].status != correctStatus {
                     trades[i].status = correctStatus
+                    trades[i].updatedAt = Date()
                     mutated = true
-                    healedTradesToSync.append(trades[i])
+                    healedCount += 1
                 }
             }
         }
 
         if mutated {
-            AppLogger.info("Universal Auto-Healing repaired \(healedTradesToSync.count) trades.")
+            AppLogger.info("Universal Auto-Healing repaired \(healedCount) trade(s).")
             invalidatePerformanceCaches()
             saveToDisk()
-
-            if !healedTradesToSync.isEmpty && SupabaseService.shared.isConfigured {
-                Task {
-                    _ = try? await SupabaseService.shared.upsertTrades(healedTradesToSync)
-                }
-            }
+            SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
         }
     }
     
     /// Reconstructs round trips from raw executions using account profit calculation method
     public func rebuildAccount(accountId: String) {
-        guard let account = accounts.first(where: { $0.id == accountId }) else { return }
+        let targetId = resolvedAccountId(for: accountId)
+        guard let account = accounts.first(where: { $0.id == targetId }) else { return }
         
-        let accountFills = executions.filter { $0.accountId == accountId }
+        let accountFills = executions.filter { accountMatches($0.accountId, targetId) }
         
         // Native The5ers MCP accounts store reported positions directly as round trips and do not use atomic execution reconstruction.
         // Accounts with atomic executions (such as cTrader accounts even under The5ers broker) MUST rebuild round trips!
-        if accountId.hasPrefix("the5ers_") && !accountId.hasPrefix("ctrader_") {
+        if targetId.hasPrefix("the5ers_") && !targetId.hasPrefix("ctrader_") {
             return
         }
         // Direct Exness or MT5 VPS EA broker-synced trades (with authoritative broker-reported profit) take precedence:
-        if accountId.hasPrefix("exness_") && trades.contains(where: { $0.accountId == accountId && $0.key.hasPrefix("exness_") }) {
+        if targetId.hasPrefix("exness_") && trades.contains(where: { accountMatches($0.accountId, targetId) && $0.key.hasPrefix("exness_") }) {
             return
         }
-        if accountId.hasPrefix("mt5_") ||
-           trades.contains(where: { $0.accountId == accountId && $0.key.hasPrefix("mt5_") }) ||
-           accountFills.contains(where: { $0.id.hasPrefix("mt5-") }) {
+        if isMT5BackedAccount(targetId) {
             return
         }
         
@@ -219,12 +265,14 @@ extension TradeDataStore {
         
         // Preserve existing user annotations (notes, tags, mistakes, ratings, risk levels) across rebuilds
         var existingAnnotations: [String: (notes: String?, tags: [String], mistakes: [String], rating: Int?, stopLoss: Decimal?, profitTarget: Decimal?, reviewedAt: Date?, playbookId: String?)] = [:]
-        for t in trades where t.accountId == accountId {
+        for t in trades where accountMatches(t.accountId, targetId) {
             existingAnnotations[t.key] = (t.notes, t.tags, t.mistakes, t.rating, t.stopLoss, t.profitTarget, t.reviewedAt, t.playbookId)
         }
         
-        let mergedTrades = reconstructed.map { trade -> Trade in
+        let mergedTrades = reconstructed.compactMap { trade -> Trade? in
+            if pendingDeletedTradeKeys.contains(trade.key) { return nil }
             var t = trade
+            t.accountId = targetId
             if let ann = existingAnnotations[t.key] {
                 t.notes = ann.notes
                 t.tags = ann.tags
@@ -238,7 +286,7 @@ extension TradeDataStore {
                 let defaultRisk = JournalDefaultsEngine.defaultRisk(
                     entry: t.avgEntry,
                     direction: t.direction,
-                    accountId: accountId,
+                    accountId: targetId,
                     symbol: t.symbol,
                     defaults: defaults
                 )
@@ -252,8 +300,10 @@ extension TradeDataStore {
         // Invariant Defense: Explicitly preserve broker-synced trades for this account that are not built from atomic fills
         let fillIds = Set(accountFills.map(\.id))
         var brokerSyncedTrades = trades.filter { trade in
-            trade.accountId == accountId && (
+            guard accountMatches(trade.accountId, targetId), !pendingDeletedTradeKeys.contains(trade.key) else { return false }
+            return (
                 trade.key.hasPrefix("the5ers_") ||
+                trade.key.hasPrefix("ctrader_") ||
                 trade.key.hasPrefix("exness_") ||
                 trade.key.hasPrefix("mt5_") ||
                 trade.executionIds.isEmpty ||
@@ -267,7 +317,7 @@ extension TradeDataStore {
                 }
             }
         }
-        let otherTrades = trades.filter { $0.accountId != accountId }
+        let otherTrades = trades.filter { !accountMatches($0.accountId, targetId) }
         trades = otherTrades + brokerSyncedTrades + mergedTrades
         invalidatePerformanceCaches()
     }
@@ -276,9 +326,6 @@ extension TradeDataStore {
         deduplicateAndCleanAccounts()
         deduplicateExecutions()
         deduplicateTrades()
-        reconcileReceiptsToEntries()
-        deduplicatePropEntries()
-        deduplicatePropReceipts()
         var localAccounts = accounts
         var accountsModified = false
         for i in 0..<localAccounts.count {
@@ -305,7 +352,7 @@ extension TradeDataStore {
             propAccounts = localPropAccounts
         }
         let needsTradeRebuild = forceRebuildTrades || (trades.isEmpty && !executions.isEmpty) || accounts.contains(where: { acc in
-            trades.filter({ $0.accountId == acc.id }).isEmpty && !executions.filter({ $0.accountId == acc.id }).isEmpty
+            !trades.contains(where: { accountMatches($0.accountId, acc.id) }) && executions.contains(where: { accountMatches($0.accountId, acc.id) })
         })
         if needsTradeRebuild {
             for acc in accounts {
@@ -338,8 +385,10 @@ extension TradeDataStore {
         trades[index].rating = rating
         trades[index].playbookId = playbookId
         trades[index].reviewedAt = reviewedAt
+        trades[index].updatedAt = Date()
         saveToDisk()
         AppLogger.info("Updated trade annotations for key: \(key)")
+        SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
     }
     
     public func updateTradeExcursions(
@@ -357,11 +406,9 @@ extension TradeDataStore {
         trades[index].mfe = mfe
         trades[index].maePoints = maePoints
         trades[index].mfePoints = mfePoints
+        trades[index].updatedAt = Date()
         saveToDisk()
-        let updatedTrade = trades[index]
-        Task {
-            try? await SupabaseService.shared.upsertTrades([updatedTrade])
-        }
+        SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
         AppLogger.info("Updated trade excursions for \(key): MAE=\(mae ?? 0), MFE=\(mfe ?? 0)")
     }
     
@@ -384,12 +431,21 @@ extension TradeDataStore {
         playbookId: String? = nil,
         ruleAssessments: [String: Bool] = [:]
     ) {
+        let targetId = resolvedAccountId(for: accountId)
+        guard accounts.contains(where: { $0.id == targetId }) else {
+            AppLogger.warning("Refusing manual trade creation for unknown account \(accountId).")
+            return
+        }
+        guard !isSyncedAccount(targetId) else {
+            AppLogger.warning("Refusing manual trade creation on synced account \(targetId).")
+            return
+        }
         let cleanSymbol = symbol.uppercased().trimmingCharacters(in: .whitespaces)
         let entrySide: ExecutionSide = (direction == .long) ? .buy : .sell
         let halfFee = (exitPrice != nil) ? (fee / 2) : fee
         
         let entryFill = Execution(
-            accountId: accountId,
+            accountId: targetId,
             symbol: cleanSymbol,
             side: entrySide,
             quantity: quantity,
@@ -405,7 +461,7 @@ extension TradeDataStore {
             let exitSide: ExecutionSide = (direction == .long) ? .sell : .buy
             let exitTime = closedAt ?? openedAt.addingTimeInterval(3600)
             let exitFill = Execution(
-                accountId: accountId,
+                accountId: targetId,
                 symbol: cleanSymbol,
                 side: exitSide,
                 quantity: quantity,
@@ -418,14 +474,16 @@ extension TradeDataStore {
         }
         
         for fill in newExecutions {
-            executionHashes.insert(fill.contentHash)
+            if !fill.contentHash.isEmpty {
+                executionHashes.insert(fill.dedupKey)
+            }
             executions.append(fill)
         }
         
-        rebuildAccount(accountId: accountId)
+        rebuildAccount(accountId: targetId)
         
         if let idx = trades.firstIndex(where: { t in
-            t.accountId == accountId &&
+            t.accountId == targetId &&
             t.symbol == cleanSymbol &&
             abs(t.openedAt.timeIntervalSince(openedAt)) < 2
         }) {
@@ -437,6 +495,7 @@ extension TradeDataStore {
             trades[idx].profitTarget = profitTarget
             let effectivePlaybookId = (playbookId?.isEmpty ?? true) ? defaultPlaybook?.id : playbookId
             trades[idx].playbookId = effectivePlaybookId
+            trades[idx].updatedAt = Date()
             
             if let pbId = effectivePlaybookId, !ruleAssessments.isEmpty {
                 let tradeKey = trades[idx].key
@@ -463,29 +522,51 @@ extension TradeDataStore {
     
     public func deleteTrade(key: String) {
         guard let trade = trades.first(where: { $0.key == key }) else { return }
-        let idsToDelete = Set(trade.executionIds)
+        guard !isSyncedTrade(trade) else {
+            AppLogger.warning("Refusing local delete of synced/broker trade \(key).")
+            return
+        }
+        let otherReferencedIds = Set(trades.filter { $0.key != key }.flatMap(\.executionIds))
+        let allTradeIds = Set(trade.executionIds)
+        let idsToDelete = allTradeIds.subtracting(otherReferencedIds)
         
         let deletedFills = executions.filter { idsToDelete.contains($0.id) }
-        for fill in deletedFills {
-            executionHashes.remove(fill.contentHash)
+        for fill in deletedFills where !fill.contentHash.isEmpty {
+            executionHashes.remove(fill.dedupKey)
         }
         executions.removeAll { idsToDelete.contains($0.id) }
         
         // Invariant: Explicitly purge the trade from in-memory collection regardless of account type
         trades.removeAll { $0.key == key }
+        deleteLocalAttachments(forTradeKeys: [key])
+        pendingDeletedTradeKeys.insert(key)
+        pendingDeletedExecutionIds.formUnion(idsToDelete)
         
-        if !trade.accountId.hasPrefix("the5ers_") || trade.accountId.hasPrefix("ctrader_") {
+        if !isMT5BackedAccount(trade.accountId) {
             rebuildAccount(accountId: trade.accountId)
         }
         MarketDataCacheStore.shared.invalidateTrade(tradeId: key)
         AICoachSessionStore.shared.clear(key: key)
+        TradeReplayCacheStore.shared.invalidateTrade(tradeId: key)
         saveToDisk(immediate: true)
         AppLogger.info("Deleted trade \(key), remaining trades: \(trades.count)")
         Task {
-            try? await SupabaseService.shared.deleteTrade(key: key)
+            do {
+                try await SupabaseService.shared.deleteTrade(key: key)
+                if !idsToDelete.isEmpty {
+                    try await SupabaseService.shared.deleteExecutions(ids: Array(idsToDelete))
+                }
+                self.pendingDeletedTradeKeys.remove(key)
+                self.pendingDeletedExecutionIds.subtract(idsToDelete)
+                self.saveToDisk()
+            } catch {
+                // Tombstones stay persisted so the next sync retries the remote delete and filters these rows out.
+                AppLogger.warning("Remote delete deferred for trade \(key): \(error.localizedDescription)")
+            }
         }
     }
 
+    @discardableResult
     public func updateManualTrade(
         key: String,
         symbol: String,
@@ -503,16 +584,14 @@ extension TradeDataStore {
         stopLoss: Decimal? = nil,
         profitTarget: Decimal? = nil,
         playbookId: String? = nil
-    ) {
-        guard let trade = trades.first(where: { $0.key == key }) else { return }
+    ) -> String {
+        guard let trade = trades.first(where: { $0.key == key }) else { return key }
         let accId = trade.accountId
-        let account = accounts.first(where: { $0.id == accId })
-        let isSyncedAccount = accId.hasPrefix("the5ers_") || (account?.kind == .sync)
-        
+
         // Critical Defense: If this trade belongs to a synced broker account (such as The5ers or cTrader sync),
         // NEVER synthesize manual execution fills or trigger account rebuild!
         // Instead, update the trade annotations in-place.
-        if isSyncedAccount {
+        if isSyncedTrade(trade) {
             updateTradeAnnotations(
                 key: key,
                 notes: notes,
@@ -524,15 +603,17 @@ extension TradeDataStore {
                 playbookId: playbookId,
                 reviewedAt: Date()
             )
-            return
+            return key
         }
         
-        let oldIds = Set(trade.executionIds)
+        let otherReferencedIds = Set(trades.filter { $0.key != key }.flatMap(\.executionIds))
+        let oldIds = Set(trade.executionIds).subtracting(otherReferencedIds)
         let oldFills = executions.filter { oldIds.contains($0.id) }
-        for fill in oldFills {
-            executionHashes.remove(fill.contentHash)
+        for fill in oldFills where !fill.contentHash.isEmpty {
+            executionHashes.remove(fill.dedupKey)
         }
         executions.removeAll { oldIds.contains($0.id) }
+        pendingDeletedExecutionIds.formUnion(oldIds)
         
         let cleanSymbol = symbol.uppercased().trimmingCharacters(in: .whitespaces)
         let entrySide: ExecutionSide = (direction == .long) ? .buy : .sell
@@ -567,10 +648,14 @@ extension TradeDataStore {
         }
         
         for fill in newExecutions {
-            executionHashes.insert(fill.contentHash)
+            if !fill.contentHash.isEmpty {
+                executionHashes.insert(fill.dedupKey)
+            }
             executions.append(fill)
         }
         
+        // Remove the stale row before rebuild so it cannot be preserved as a broker-synced trade.
+        trades.removeAll { $0.key == key }
         rebuildAccount(accountId: accId)
         
         var updatedKey = key
@@ -586,22 +671,80 @@ extension TradeDataStore {
             trades[idx].stopLoss = stopLoss
             trades[idx].profitTarget = profitTarget
             trades[idx].playbookId = playbookId
+            trades[idx].updatedAt = Date()
             updatedKey = trades[idx].key
         }
         
+        if updatedKey != key {
+            // Move rule assessments, attachment ownership, notebook links and pending tombstones to the rebuilt trade identity.
+            let oldAssessments = playbookAssessments.filter { $0.tradeKey == key }
+            playbookAssessments.removeAll { $0.tradeKey == key }
+            for old in oldAssessments {
+                let moved = PlaybookRuleAssessment(
+                    tradeKey: updatedKey,
+                    playbookId: old.playbookId,
+                    rule: old.rule,
+                    followed: old.followed
+                )
+                if let existing = playbookAssessments.firstIndex(where: { $0.id == moved.id }) {
+                    playbookAssessments[existing] = moved
+                } else {
+                    playbookAssessments.append(moved)
+                }
+            }
+            for idx in attachments.indices where attachments[idx].ownerType == "trade" && attachments[idx].ownerId == key {
+                let att = attachments[idx]
+                attachments[idx] = Attachment(
+                    id: att.id,
+                    ownerType: att.ownerType,
+                    ownerId: updatedKey,
+                    name: att.name,
+                    mime: att.mime,
+                    size: att.size,
+                    storagePath: att.storagePath,
+                    status: att.status,
+                    createdAt: att.createdAt
+                )
+            }
+            for idx in notebookNotes.indices where notebookNotes[idx].tradeKey == key {
+                notebookNotes[idx].tradeKey = updatedKey
+                notebookNotes[idx].updatedAt = JournalIds.nowIso()
+            }
+            pendingDeletedTradeKeys.insert(key)
+        }
         saveToDisk(immediate: true)
         MarketDataCacheStore.shared.invalidateTrade(tradeId: key)
         AICoachSessionStore.shared.clear(key: key)
+        TradeReplayCacheStore.shared.invalidateTrade(tradeId: key)
         if updatedKey != key {
             MarketDataCacheStore.shared.invalidateTrade(tradeId: updatedKey)
             AICoachSessionStore.shared.clear(key: updatedKey)
+            TradeReplayCacheStore.shared.invalidateTrade(tradeId: updatedKey)
         }
         AppLogger.info("Updated manual trade for \(cleanSymbol). Total trades now: \(trades.count)")
         if updatedKey != key {
             Task {
-                try? await SupabaseService.shared.deleteTrade(key: key)
+                do {
+                    try await SupabaseService.shared.deleteTrade(key: key)
+                    self.pendingDeletedTradeKeys.remove(key)
+                    self.saveToDisk()
+                } catch {
+                    AppLogger.warning("Remote delete of old trade key \(key) deferred: \(error.localizedDescription)")
+                }
+            }
+        }
+        if !oldIds.isEmpty {
+            Task {
+                do {
+                    try await SupabaseService.shared.deleteExecutions(ids: Array(oldIds))
+                    self.pendingDeletedExecutionIds.subtract(oldIds)
+                    self.saveToDisk()
+                } catch {
+                    AppLogger.warning("Remote delete of old executions deferred: \(error.localizedDescription)")
+                }
             }
         }
         SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
+        return updatedKey
     }
 }

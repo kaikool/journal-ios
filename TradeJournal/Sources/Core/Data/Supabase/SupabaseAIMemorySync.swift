@@ -6,11 +6,7 @@ extension SupabaseService {
     /// Fetches all AI memories belonging to the authenticated user (or anon)
     public func fetchAIMemories() async throws -> [AIMemoryRecord] {
         guard isConfigured else { return [] }
-        let endpoint = "ai_memories?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseAIMemoryRecord.self, from: data)
+        let records = try await fetchPaginated(SupabaseAIMemoryRecord.self, baseEndpoint: "ai_memories", order: "id.asc")
         return records.map { $0.toRecord() }
     }
     
@@ -24,9 +20,6 @@ extension SupabaseService {
     /// Deletes an AI memory by ID on Supabase
     public func deleteAIMemory(id: String) async throws {
         guard isConfigured else { return }
-        let endpoint = "ai_memories?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "ai_memories?\(eqFilter("id", id))")
     }
 }

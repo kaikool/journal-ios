@@ -6,11 +6,7 @@ extension SupabaseService {
     /// Fetches all trade lesson evaluations belonging to the authenticated user
     public func fetchTradeLessonEvaluations() async throws -> [TradeLessonEvaluation] {
         guard isConfigured else { return [] }
-        let endpoint = "trade_lesson_evaluations?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseTradeLessonEvaluationRecord.self, from: data)
+        let records = try await fetchPaginated(SupabaseTradeLessonEvaluationRecord.self, baseEndpoint: "trade_lesson_evaluations", order: "id.asc")
         return records.map { $0.toEvaluation() }
     }
     
@@ -24,9 +20,6 @@ extension SupabaseService {
     /// Deletes a trade lesson evaluation by ID on Supabase
     public func deleteTradeLessonEvaluation(id: String) async throws {
         guard isConfigured else { return }
-        let endpoint = "trade_lesson_evaluations?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "trade_lesson_evaluations?\(eqFilter("id", id))")
     }
 }

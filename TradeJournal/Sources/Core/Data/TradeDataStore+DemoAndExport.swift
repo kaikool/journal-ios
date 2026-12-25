@@ -4,19 +4,46 @@ import Combine
 // MARK: - Reset, Demo Data & CSV Export
 extension TradeDataStore {
     public func resetAllData() {
+        for att in attachments {
+            let fileUrl = attachmentsBaseUrl.appendingPathComponent(att.storagePath)
+            try? FileManager.default.removeItem(at: fileUrl)
+        }
+        accounts.removeAll()
         executions.removeAll()
         executionHashes.removeAll()
         trades.removeAll()
         calendarNotes.removeAll()
+        journalDays.removeAll()
+        notebookNotes.removeAll()
+        folders = NotebookEngine.defaultSystemFolders
         propAccounts.removeAll()
         propEntries.removeAll()
         propReceipts.removeAll()
         propAudits.removeAll()
         attachments.removeAll()
+        playbooks.removeAll()
+        playbookAssessments.removeAll()
+        missedTrades.removeAll()
+        progressRules.removeAll()
+        progressChecks.removeAll()
+        pendingDeletedTradeKeys.removeAll()
+        pendingDeletedExecutionIds.removeAll()
+        pendingDeletedAccountIds.removeAll()
+        pendingDeletedNoteIds.removeAll()
+        pendingDeletedJournalDates.removeAll()
+        pendingDeletedAttachmentIds.removeAll()
+        pendingDeletedAttachmentPaths.removeAll()
+        pendingDeletedMissedTradeIds.removeAll()
+        pendingDeletedPropAccountIds.removeAll()
+        pendingDeletedPropEntryIds.removeAll()
+        deletedPlaybookIds.removeAll()
+        deletedProgressRuleIds.removeAll()
+        persistenceRecoveryFailed = false
+        invalidatePerformanceCaches()
         createInitialDefaultAccount()
-        rebuildAllAccounts()
         saveToDisk(immediate: true)
-        AppLogger.info("Reset all trading data to 100% clean blank state.")
+        objectWillChange.send()
+        AppLogger.info("Reset all local trading data to a clean blank state.")
     }
     
     public func loadDemoData() {
@@ -198,11 +225,15 @@ extension TradeDataStore {
         let f = ISO8601DateFormatter()
         
         let escapeCsv: (String) -> String = { text in
-            if text.contains(",") || text.contains("\"") || text.contains("\n") || text.contains("\r") {
-                let escaped = text.replacingOccurrences(of: "\"", with: "\"\"")
+            var safe = text
+            if let first = safe.first, ["=", "+", "-", "@", "\t", "\r"].contains(String(first)) {
+                safe = "'" + safe
+            }
+            if safe.contains(",") || safe.contains("\"") || safe.contains("\n") || safe.contains("\r") {
+                let escaped = safe.replacingOccurrences(of: "\"", with: "\"\"")
                 return "\"\(escaped)\""
             }
-            return text
+            return safe
         }
         
         for t in trades {

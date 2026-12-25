@@ -69,6 +69,15 @@ extension PropFirmEngine {
         var updatedAudits = existingAudits
         var importedCount = 0
         var skippedCount = 0
+        var pendingRefunds: [(
+            rowNumber: Int,
+            entryId: String,
+            parentId: String,
+            firm: String,
+            currency: String,
+            accountId: String?,
+            amountMinor: Int64
+        )] = []
         
         let accountMap = Dictionary(uniqueKeysWithValues: existingAccounts.map { ($0.id, $0) })
         
@@ -123,15 +132,18 @@ extension PropFirmEngine {
             }
             
             if kind == "refund" {
-                guard let pId = parentIdValue, let parentExpense = updatedEntries.first(where: { $0.id == pId }) else {
+                guard let pId = parentIdValue else {
                     throw PropFirmError.validation("Row \(index + 2): Link this refund to a matching expense in the same account, firm and currency.")
                 }
-                let priorRefunds = updatedEntries
-                    .filter { $0.parentId == pId && !$0.voided && $0.id != entryId }
-                    .reduce(0) { $0 + $1.amountMinor }
-                guard priorRefunds + amountMinor <= parentExpense.amountMinor else {
-                    throw PropFirmError.validation("Row \(index + 2): Refunds cannot exceed the original expense.")
-                }
+                pendingRefunds.append((
+                    rowNumber: index + 2,
+                    entryId: entryId,
+                    parentId: pId,
+                    firm: row["firm"] ?? "",
+                    currency: currency,
+                    accountId: accountId,
+                    amountMinor: amountMinor
+                ))
             }
             
             let newEntry = PropEntryItem(
@@ -178,6 +190,53 @@ extension PropFirmEngine {
             )
             updatedAudits.append(audit)
             importedCount += 1
+        }
+        
+        // Second pass: validate refunds only after every CSV row (including a parent expense that
+        // appears later in the same file) has been materialized into updatedEntries.
+        func normalizedAccountId(_ value: String?) -> String? {
+            guard let value = value else { return nil }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        func normalizedFirm(_ value: String) -> String {
+            value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        func normalizedCurrency(_ value: String) -> String {
+            value.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        }
+        
+        let pendingRefundIds = Set(pendingRefunds.map { $0.entryId })
+        var priorRefundsByParent: [String: Int64] = [:]
+        for entry in updatedEntries where entry.kind == "refund" && !entry.voided {
+            guard !pendingRefundIds.contains(entry.id), let parentId = entry.parentId else { continue }
+            priorRefundsByParent[parentId, default: 0] += entry.amountMinor
+        }
+        
+        for refund in pendingRefunds {
+            guard let parentExpense = updatedEntries.first(where: { $0.id == refund.parentId }),
+                  parentExpense.kind == "expense",
+                  !parentExpense.voided,
+                  normalizedFirm(parentExpense.firm) == normalizedFirm(refund.firm),
+                  normalizedCurrency(parentExpense.currency) == normalizedCurrency(refund.currency) else {
+                throw PropFirmError.validation("Row \(refund.rowNumber): Link this refund to a matching expense in the same account, firm and currency.")
+            }
+            let parentAccount = normalizedAccountId(parentExpense.accountId)
+            let refundAccount = normalizedAccountId(refund.accountId)
+            let accountMatches: Bool
+            if let parentAccount = parentAccount, let refundAccount = refundAccount {
+                accountMatches = TradeDataStore.isSameAccountId(parentAccount, refundAccount)
+            } else {
+                accountMatches = parentAccount == nil && refundAccount == nil
+            }
+            guard accountMatches else {
+                throw PropFirmError.validation("Row \(refund.rowNumber): Link this refund to a matching expense in the same account, firm and currency.")
+            }
+            let totalRefunds = (priorRefundsByParent[refund.parentId] ?? 0) + refund.amountMinor
+            guard totalRefunds <= parentExpense.amountMinor else {
+                throw PropFirmError.validation("Row \(refund.rowNumber): Refunds cannot exceed the original expense.")
+            }
+            priorRefundsByParent[refund.parentId] = totalRefunds
         }
         
         let sample = Array(records.prefix(5))

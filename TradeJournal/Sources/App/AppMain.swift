@@ -39,11 +39,21 @@ public struct TradeJournalApp: App {
                 if !AppNotificationManager.shared.isAuthorized {
                     _ = await AppNotificationManager.shared.requestAuthorization()
                 }
-                SupabaseRealtimeService.shared.connect()
+                let supabase = SupabaseService.shared
+                if supabase.isConfigured && supabase.hasAuthenticatedSession {
+                    SupabaseRealtimeService.shared.connect()
+                } else {
+                    SupabaseRealtimeService.shared.disconnect()
+                }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
-                    SupabaseRealtimeService.shared.connect()
+                    let supabase = SupabaseService.shared
+                    if supabase.isConfigured && supabase.hasAuthenticatedSession {
+                        SupabaseRealtimeService.shared.connect()
+                    } else {
+                        SupabaseRealtimeService.shared.disconnect()
+                    }
                     Task { @MainActor in
                         AppNotificationCoordinator.shared.schedulePreSessionRoutines(timeZone: env.currentTimeZone)
                         AppNotificationCoordinator.shared.scheduleDailyJournalReview(trades: dataStore.trades, timeZone: env.currentTimeZone)

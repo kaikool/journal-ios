@@ -282,6 +282,9 @@ extension SupabaseService {
             ALTER TABLE IF EXISTS accounts ADD COLUMN IF NOT EXISTS auto_sync boolean DEFAULT false NOT NULL;
             ALTER TABLE IF EXISTS accounts ADD COLUMN IF NOT EXISTS last_sync_at text;
             ALTER TABLE IF EXISTS accounts ADD COLUMN IF NOT EXISTS archived_at text;
+            ALTER TABLE IF EXISTS accounts ADD COLUMN IF NOT EXISTS visible_in_journal boolean;
+            ALTER TABLE IF EXISTS accounts ADD COLUMN IF NOT EXISTS updated_at text;
+            ALTER TABLE IF EXISTS accounts ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
             ALTER TABLE IF EXISTS accounts ADD COLUMN IF NOT EXISTS created_at text DEFAULT '';
             ALTER TABLE IF EXISTS accounts ALTER COLUMN initial_balance TYPE numeric(38,10) USING initial_balance::numeric;
 
@@ -305,6 +308,8 @@ extension SupabaseService {
             ALTER TABLE IF EXISTS trades ADD COLUMN IF NOT EXISTS stop_loss numeric(38,10);
             ALTER TABLE IF EXISTS trades ADD COLUMN IF NOT EXISTS profit_target numeric(38,10);
             ALTER TABLE IF EXISTS trades ADD COLUMN IF NOT EXISTS reviewed_at text;
+            ALTER TABLE IF EXISTS trades ADD COLUMN IF NOT EXISTS updated_at text;
+            ALTER TABLE IF EXISTS trades ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
             ALTER TABLE IF EXISTS trades ADD COLUMN IF NOT EXISTS swap numeric(38,10) DEFAULT 0 NOT NULL;
             ALTER TABLE IF EXISTS trades ALTER COLUMN quantity TYPE numeric(38,10) USING quantity::numeric;
             ALTER TABLE IF EXISTS trades ALTER COLUMN open_quantity TYPE numeric(38,10) USING open_quantity::numeric;
@@ -336,80 +341,110 @@ extension SupabaseService {
             ALTER TABLE IF EXISTS prop_receipts ADD COLUMN IF NOT EXISTS occurred_on text DEFAULT '' NOT NULL;
             ALTER TABLE IF EXISTS prop_receipts ADD COLUMN IF NOT EXISTS reference text DEFAULT '' NOT NULL;
             ALTER TABLE IF EXISTS prop_receipts ADD COLUMN IF NOT EXISTS voided boolean DEFAULT false NOT NULL;
+
+            -- playbooks, progress routines and checks: conflict timestamps
+            ALTER TABLE IF EXISTS playbooks ADD COLUMN IF NOT EXISTS updated_at text;
+            ALTER TABLE IF EXISTS playbooks ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS progress_rules ADD COLUMN IF NOT EXISTS updated_at text;
+            ALTER TABLE IF EXISTS progress_checks ADD COLUMN IF NOT EXISTS updated_at text;
+            ALTER TABLE IF EXISTS missed_trades ADD COLUMN IF NOT EXISTS archived_at text;
+
+            -- attachments, ai_memories, lessons and prop_audit schema alignment
+            ALTER TABLE IF EXISTS attachments ADD COLUMN IF NOT EXISTS byte_size integer DEFAULT 0 NOT NULL;
+            ALTER TABLE IF EXISTS attachments ADD COLUMN IF NOT EXISTS sha256 text DEFAULT '' NOT NULL;
+            ALTER TABLE IF EXISTS prop_audit ADD COLUMN IF NOT EXISTS before_json text;
+            ALTER TABLE IF EXISTS prop_audit ADD COLUMN IF NOT EXISTS after_json text DEFAULT '{}' NOT NULL;
+            ALTER TABLE IF EXISTS prop_audit ADD COLUMN IF NOT EXISTS reason text DEFAULT 'sync' NOT NULL;
+            ALTER TABLE IF EXISTS prop_audit ADD COLUMN IF NOT EXISTS entity_type text DEFAULT 'entry' NOT NULL;
+            ALTER TABLE IF EXISTS prop_audit ADD COLUMN IF NOT EXISTS entity_id text DEFAULT '' NOT NULL;
+            ALTER TABLE IF EXISTS ai_memories ADD COLUMN IF NOT EXISTS category text DEFAULT 'context';
+            ALTER TABLE IF EXISTS ai_memories ADD COLUMN IF NOT EXISTS title text DEFAULT '';
+            ALTER TABLE IF EXISTS ai_memories ADD COLUMN IF NOT EXISTS confidence numeric(3,2) DEFAULT 1.00;
+            ALTER TABLE IF EXISTS ai_memories ADD COLUMN IF NOT EXISTS status text DEFAULT 'active';
+            ALTER TABLE IF EXISTS ai_memories ADD COLUMN IF NOT EXISTS superseded_by text;
+            ALTER TABLE IF EXISTS ai_memories ADD COLUMN IF NOT EXISTS source_type text DEFAULT 'manual';
+            ALTER TABLE IF EXISTS ai_memories ADD COLUMN IF NOT EXISTS source_id text;
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS trade_id text;
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS symbol text DEFAULT '';
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS taxonomy text DEFAULT 'unclassified';
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS deviation_points numeric(38,10);
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS planned_rr numeric(10,2);
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS realized_rr numeric(10,2);
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS rule_broken text;
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS lesson_text text DEFAULT '';
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS verified_count int DEFAULT 0;
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS violated_count int DEFAULT 0;
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS metadata_json text DEFAULT '{}';
+
+            -- ownership columns for per-user RLS
+            ALTER TABLE IF EXISTS executions ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS folders ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS notes ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS prop_accounts ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS prop_entries ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS prop_receipts ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS prop_audit ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS attachments ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS settings ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS journal_days ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS progress_rules ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS progress_checks ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS missed_trades ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS ai_memories ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS trade_lesson_evaluations ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS ai_research_projects ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS trade_excursions ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS trade_rule_checks ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
+            ALTER TABLE IF EXISTS session_footprint_profiles ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid();
         END $$;
 
-        -- Remove legacy restrictive RLS policies if present (from user_id schema)
-        DROP POLICY IF EXISTS "Users can only manage own accounts" ON accounts;
-        DROP POLICY IF EXISTS "Users can only manage own executions" ON executions;
-        DROP POLICY IF EXISTS "Users can only manage own trades" ON trades;
-        DROP POLICY IF EXISTS "Users can only manage own folders" ON folders;
-        DROP POLICY IF EXISTS "Users can only manage own notes" ON notes;
-        DROP POLICY IF EXISTS "Users can only manage own playbooks" ON playbooks;
-        DROP POLICY IF EXISTS "Users can only manage own prop_accounts" ON prop_accounts;
-        DROP POLICY IF EXISTS "Users can only manage own journal days" ON journal_days;
-
-        -- Enable RLS and grant access for anon, authenticated, and service_role
-        ALTER TABLE accounts ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE executions ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE trades ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE folders ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE notes ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE playbooks ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE prop_accounts ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE prop_entries ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE prop_receipts ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE prop_audit ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE attachments ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE settings ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE journal_days ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE progress_rules ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE progress_checks ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE missed_trades ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE ai_memories ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE trade_lesson_evaluations ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE ai_research_projects ENABLE ROW LEVEL SECURITY;
-
-        DROP POLICY IF EXISTS "Allow All For Anon" ON accounts;
-        CREATE POLICY "Allow All For Anon" ON accounts FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON executions;
-        CREATE POLICY "Allow All For Anon" ON executions FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON trades;
-        CREATE POLICY "Allow All For Anon" ON trades FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON folders;
-        CREATE POLICY "Allow All For Anon" ON folders FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON notes;
-        CREATE POLICY "Allow All For Anon" ON notes FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON playbooks;
-        CREATE POLICY "Allow All For Anon" ON playbooks FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON prop_accounts;
-        CREATE POLICY "Allow All For Anon" ON prop_accounts FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON prop_entries;
-        CREATE POLICY "Allow All For Anon" ON prop_entries FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON prop_receipts;
-        CREATE POLICY "Allow All For Anon" ON prop_receipts FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON prop_audit;
-        CREATE POLICY "Allow All For Anon" ON prop_audit FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON attachments;
-        CREATE POLICY "Allow All For Anon" ON attachments FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON settings;
-        CREATE POLICY "Allow All For Anon" ON settings FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON journal_days;
-        CREATE POLICY "Allow All For Anon" ON journal_days FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON progress_rules;
-        CREATE POLICY "Allow All For Anon" ON progress_rules FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON progress_checks;
-        CREATE POLICY "Allow All For Anon" ON progress_checks FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON missed_trades;
-        CREATE POLICY "Allow All For Anon" ON missed_trades FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON ai_memories;
-        CREATE POLICY "Allow All For Anon" ON ai_memories FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON trade_lesson_evaluations;
-        CREATE POLICY "Allow All For Anon" ON trade_lesson_evaluations FOR ALL USING (true) WITH CHECK (true);
-        DROP POLICY IF EXISTS "Allow All For Anon" ON ai_research_projects;
-        CREATE POLICY "Allow All For Anon" ON ai_research_projects FOR ALL USING (true) WITH CHECK (true);
-
-        -- Grant full table permissions to anon, authenticated, and service_role
-        GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+        -- Enable RLS and replace permissive policies with authenticated per-user ownership.
+        -- Client inserts omit user_id; the column DEFAULT auth.uid() assigns ownership.
+        DO $$
+        DECLARE
+            t text;
+            pol record;
+            tables text[] := ARRAY[
+                'accounts', 'executions', 'trades', 'folders', 'notes', 'playbooks',
+                'prop_accounts', 'prop_entries', 'prop_receipts', 'prop_audit',
+                'attachments', 'settings', 'journal_days', 'progress_rules',
+                'progress_checks', 'missed_trades', 'ai_memories',
+                'trade_lesson_evaluations', 'ai_research_projects', 'trade_excursions',
+                'trade_rule_checks', 'session_footprint_profiles'
+            ];
+        BEGIN
+            FOREACH t IN ARRAY tables LOOP
+                IF to_regclass(format('public.%I', t)) IS NOT NULL THEN
+                    EXECUTE format('ALTER TABLE public.%I ADD COLUMN IF NOT EXISTS user_id uuid DEFAULT auth.uid()', t);
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = 'public' AND table_name = t
+                          AND column_name = 'user_id' AND data_type = 'uuid'
+                    ) THEN
+                        EXECUTE format('ALTER TABLE public.%I ALTER COLUMN user_id SET DEFAULT auth.uid()', t);
+                    ELSIF EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = 'public' AND table_name = t
+                          AND column_name = 'user_id' AND data_type = 'text'
+                    ) THEN
+                        EXECUTE format('ALTER TABLE public.%I ALTER COLUMN user_id SET DEFAULT auth.uid()::text', t);
+                    END IF;
+                    EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
+                    FOR pol IN
+                        SELECT policyname FROM pg_policies
+                        WHERE schemaname = 'public' AND tablename = t
+                    LOOP
+                        EXECUTE format('DROP POLICY IF EXISTS %I ON public.%I', pol.policyname, t);
+                    END LOOP;
+                    EXECUTE format(
+                        'CREATE POLICY %I ON public.%I FOR ALL TO authenticated USING (user_id::text = auth.uid()::text) WITH CHECK (user_id::text = auth.uid()::text)',
+                        'Users own rows', t
+                    );
+                    EXECUTE format('REVOKE ALL ON TABLE public.%I FROM anon', t);
+                    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.%I TO authenticated', t);
+                END IF;
+            END LOOP;
+        END $$;
         """
     }
 }

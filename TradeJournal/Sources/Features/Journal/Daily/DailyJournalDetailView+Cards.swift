@@ -32,9 +32,8 @@ extension DailyJournalDetailView {
     }
     
     private var weekdayLabel: String {
-        Self.detailIsoFormatter.timeZone = env.currentTimeZone
-        guard let d = Self.detailIsoFormatter.date(from: date) else { return "" }
-        return Self.detailLongDateFormatter.string(from: d)
+        guard let d = makeDateFormatter("yyyy-MM-dd").date(from: date) else { return "" }
+        return makeDateFormatter("EEEE, dd MMMM yyyy", locale: Locale(identifier: "en_US")).string(from: d)
     }
     
     internal var dayStatsCard: some View {

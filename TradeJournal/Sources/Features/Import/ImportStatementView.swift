@@ -11,10 +11,19 @@ public struct ImportStatementView: View {
     @State private var importedFileName: String? = nil
     @State private var csvContent: String = ""
     @State private var previewResult: ImportPreview? = nil
+    @State private var previewAccountId: String? = nil
     @State private var isImportSuccess = false
     @State private var successCount = 0
     
     public init() {}
+
+    private var selectableAccounts: [Account] {
+        dataStore.accounts.filter { !dataStore.isSyncedAccount($0.id) }
+    }
+
+    private var selectedAccountIsSynced: Bool {
+        dataStore.isSyncedAccount(dataStore.selectedAccountId)
+    }
     
     // MARK: - Apple HIG Card Container
     private func cardContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -38,16 +47,33 @@ public struct ImportStatementView: View {
                             }
                             
                             let selectedAcc = dataStore.accounts.first(where: { $0.id == dataStore.selectedAccountId })
-                            let label = selectedAcc.map { "\($0.name) (\($0.currency))" } ?? "Select account"
+                            let selectedIsSynced = selectedAcc.map { dataStore.isSyncedAccount($0.id) } ?? selectedAccountIsSynced
+                            let label = selectedAcc.map { selectedIsSynced ? "\($0.name) (broker synced — unavailable)" : "\($0.name) (\($0.currency))" } ?? "Select account"
                             
                             AppleMenuChip(
                                 selectionText: label,
                                 icon: "creditcard"
                             ) {
-                                ForEach(dataStore.accounts) { acc in
-                                    Button("\(acc.name) (\(acc.currency))") {
-                                        dataStore.selectedAccountId = acc.id
+                                let accounts = selectableAccounts
+                                if accounts.isEmpty {
+                                    Text("No manual accounts available")
+                                } else {
+                                    ForEach(accounts) { acc in
+                                        Button("\(acc.name) (\(acc.currency))") {
+                                            dataStore.selectedAccountId = acc.id
+                                        }
                                     }
+                                }
+                            }
+
+                            if selectedIsSynced {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(AppTypography.caption)
+                                        .foregroundColor(AppColors.warning)
+                                    Text("Broker-synced accounts are managed by the broker/EA and cannot accept manual statement imports.")
+                                        .font(AppTypography.captionMicro)
+                                        .foregroundColor(AppColors.secondaryText)
                                 }
                             }
                         }
@@ -88,7 +114,7 @@ public struct ImportStatementView: View {
                                 }
                             }
                             
-                            AppPrimaryButton("Choose CSV File", icon: "folder") {
+                            AppPrimaryButton("Choose CSV File", icon: "folder", isEnabled: !selectedAccountIsSynced) {
                                 isFileImporterPresented = true
                             }
                             .padding(.bottom, 4)
@@ -281,6 +307,16 @@ public struct ImportStatementView: View {
             }
         }
         .background(AppColors.background)
+        .onChange(of: dataStore.selectedAccountId) { _, _ in
+            // A preview is stamped with the account selected at parse time: never commit it to another account.
+            isImportSuccess = false
+            if !csvContent.isEmpty, importedFileName != nil {
+                generatePreview(csvContent)
+            } else {
+                previewResult = nil
+                previewAccountId = nil
+            }
+        }
     }
     
     private func loadFile(at url: URL) {
@@ -304,9 +340,16 @@ public struct ImportStatementView: View {
         // timezone. The device timezone is still checked to catch statements imported by older builds.
         let importTimeZone = TimeZone(identifier: dataStore.generalSettings.defaultImportTimeZone)
             ?? env.currentTimeZone
+        let accountId = dataStore.selectedAccountId
+        guard !dataStore.isSyncedAccount(accountId) else {
+            previewResult = nil
+            previewAccountId = nil
+            return
+        }
+        previewAccountId = accountId
         previewResult = StandardCSVImporter.preview(
             csvText: content,
-            accountId: dataStore.selectedAccountId,
+            accountId: accountId,
             existingHashes: dataStore.existingHashesForSelectedAccount,
             timeZone: importTimeZone,
             legacyTimeZone: env.currentTimeZone
@@ -314,10 +357,19 @@ public struct ImportStatementView: View {
     }
     
     private func commitImport(_ usable: [Execution]) {
-        dataStore.importExecutions(accountId: dataStore.selectedAccountId, newExecutions: usable)
+        guard let accountId = previewAccountId,
+              accountId == dataStore.selectedAccountId,
+              !dataStore.isSyncedAccount(accountId) else {
+            previewResult = nil
+            previewAccountId = nil
+            if !csvContent.isEmpty { generatePreview(csvContent) }
+            return
+        }
+        dataStore.importExecutions(accountId: accountId, newExecutions: usable)
         successCount = usable.count
         isImportSuccess = true
         previewResult = nil
+        previewAccountId = nil
         importedFileName = nil
     }
 }

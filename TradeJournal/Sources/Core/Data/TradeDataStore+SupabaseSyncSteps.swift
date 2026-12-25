@@ -13,17 +13,148 @@ struct SupabaseSyncContext {
 }
 
 extension TradeDataStore {
-    /// Supabase sync step: Accounts. Returns alse when the sync was cancelled.
+    /// Retries remote deletes for tombstones recorded while offline / after a failed delete.
+    func flushPendingRemoteDeletions() async {
+        guard SupabaseService.shared.isConfigured else { return }
+        if !pendingDeletedAccountIds.isEmpty {
+            let ids = Array(pendingDeletedAccountIds)
+            for id in ids {
+                do {
+                    try await SupabaseService.shared.deleteAccount(id: id)
+                    pendingDeletedAccountIds.remove(id)
+                } catch {
+                    AppLogger.warning("Flush pending account deletion failed for \(id): \(error.localizedDescription)")
+                    break
+                }
+            }
+            saveToDisk()
+        }
+        if !pendingDeletedExecutionIds.isEmpty {
+            let ids = Array(pendingDeletedExecutionIds)
+            do {
+                try await SupabaseService.shared.deleteExecutions(ids: ids)
+                pendingDeletedExecutionIds.subtract(ids)
+                saveToDisk()
+            } catch {
+                AppLogger.warning("Flush pending execution deletions failed: \(error.localizedDescription)")
+            }
+        }
+        if !pendingDeletedTradeKeys.isEmpty {
+            let keys = Array(pendingDeletedTradeKeys)
+            for key in keys {
+                do {
+                    try await SupabaseService.shared.deleteTrade(key: key)
+                    pendingDeletedTradeKeys.remove(key)
+                } catch {
+                    AppLogger.warning("Flush pending trade deletion failed for \(key): \(error.localizedDescription)")
+                    break
+                }
+            }
+            if !keys.isEmpty { saveToDisk() }
+        }
+        if !deletedPlaybookIds.isEmpty {
+            for id in Array(deletedPlaybookIds) {
+                do {
+                    try await SupabaseService.shared.deletePlaybook(id: id)
+                    deletedPlaybookIds.remove(id)
+                } catch {
+                    AppLogger.warning("Flush pending playbook deletion failed for \(id): \(error.localizedDescription)")
+                }
+            }
+            saveToDisk()
+        }
+        if !pendingDeletedJournalDates.isEmpty {
+            for date in Array(pendingDeletedJournalDates) {
+                do {
+                    try await SupabaseService.shared.deleteJournalDay(date: date)
+                    pendingDeletedJournalDates.remove(date)
+                } catch {
+                    AppLogger.warning("Flush pending journal day deletion failed for \(date): \(error.localizedDescription)")
+                }
+            }
+            saveToDisk()
+        }
+        if !pendingDeletedNoteIds.isEmpty {
+            for id in Array(pendingDeletedNoteIds) {
+                do {
+                    try await SupabaseService.shared.deleteNote(id: id)
+                    pendingDeletedNoteIds.remove(id)
+                } catch {
+                    AppLogger.warning("Flush pending note deletion failed for \(id): \(error.localizedDescription)")
+                }
+            }
+            saveToDisk()
+        }
+        if !pendingDeletedMissedTradeIds.isEmpty {
+            for id in Array(pendingDeletedMissedTradeIds) {
+                do {
+                    try await SupabaseService.shared.deleteMissedTrade(id: id)
+                    pendingDeletedMissedTradeIds.remove(id)
+                } catch {
+                    AppLogger.warning("Flush pending missed trade deletion failed for \(id): \(error.localizedDescription)")
+                }
+            }
+            saveToDisk()
+        }
+        if !pendingDeletedAttachmentIds.isEmpty {
+            for id in Array(pendingDeletedAttachmentIds) {
+                do {
+                    if let path = pendingDeletedAttachmentPaths[id], !path.isEmpty {
+                        try? await SupabaseService.shared.deleteAttachmentFile(storagePath: path)
+                    }
+                    try await SupabaseService.shared.deleteAttachmentRecord(id: id)
+                    pendingDeletedAttachmentIds.remove(id)
+                    pendingDeletedAttachmentPaths.removeValue(forKey: id)
+                } catch {
+                    AppLogger.warning("Flush pending attachment deletion failed for \(id): \(error.localizedDescription)")
+                }
+            }
+            saveToDisk()
+        }
+        if !pendingDeletedPropEntryIds.isEmpty {
+            for id in Array(pendingDeletedPropEntryIds) {
+                do {
+                    try await SupabaseService.shared.deletePropEntry(id: id)
+                    pendingDeletedPropEntryIds.remove(id)
+                } catch {
+                    AppLogger.warning("Flush pending prop entry deletion failed for \(id): \(error.localizedDescription)")
+                }
+            }
+            saveToDisk()
+        }
+        if !pendingDeletedPropAccountIds.isEmpty {
+            for id in Array(pendingDeletedPropAccountIds) {
+                do {
+                    try await SupabaseService.shared.deletePropAccount(id: id)
+                    pendingDeletedPropAccountIds.remove(id)
+                } catch {
+                    AppLogger.warning("Flush pending prop account deletion failed for \(id): \(error.localizedDescription)")
+                }
+            }
+            saveToDisk()
+        }
+    }
+
+    /// Supabase sync step: Accounts. Returns False when the sync was cancelled.
     func syncSupabaseAccounts(_ ctx: inout SupabaseSyncContext) async -> Bool {
         // 1. Synchronize Accounts
         do {
-            let remoteAccounts = (try await SupabaseService.shared.fetchAccounts()).filter { !$0.name.hasPrefix("Account ") }
+            let remoteAccounts = (try await SupabaseService.shared.fetchAccounts()).filter {
+                !$0.name.hasPrefix("Account ") && Self.isDemoAccountRecord($0)
+            }
             ctx.accountsCount = remoteAccounts.count
             mergeRemoteAccounts(remoteAccounts)
             
             if !accounts.isEmpty {
                 do {
-                    try await SupabaseService.shared.upsertAccounts(accounts)
+                    let accountsToUpload = accounts.filter { acc in
+                        guard !Self.isDemoAccountRecord(acc) else { return false }
+                        return !pendingDeletedAccountIds.contains(acc.id) &&
+                            !pendingDeletedAccountIds.contains(where: { $0.isEquivalentAccountId(to: acc.id) })
+                    }
+                    if !accountsToUpload.isEmpty {
+                        try await SupabaseService.shared.upsertAccounts(accountsToUpload)
+                    }
                 } catch {
                     if Self.isCancellation(error) { return false }
                     AppLogger.error("Supabase accounts upsert warning: \(error.localizedDescription)")
@@ -38,15 +169,71 @@ extension TradeDataStore {
         return true
     }
 
-    /// Supabase sync step: Trades. Returns alse when the sync was cancelled.
+    /// Supabase sync step: Trades. Returns false when the sync was cancelled.
     func syncSupabaseTrades(_ ctx: inout SupabaseSyncContext) async -> Bool {
         // 2. Synchronize Trades
         do {
-            let remoteTrades = try await SupabaseService.shared.fetchTrades(accountId: nil)
+            let fetchedRemoteTrades = try await SupabaseService.shared.fetchTrades(accountId: nil)
+            let remoteCanonicalTrades = fetchedRemoteTrades.filter { $0.isMT5Canonical }
+            var authoritativeMT5AccountIds = Set(remoteCanonicalTrades.map { $0.accountId.normalizedAccountIdentity })
+            for rTrade in remoteCanonicalTrades {
+                if let matched = accounts.first(where: { $0.id == rTrade.accountId || $0.id.isEquivalentAccountId(to: rTrade.accountId) }) {
+                    authoritativeMT5AccountIds.insert(matched.id.normalizedAccountIdentity)
+                }
+            }
+            for trade in trades where trade.isMT5Canonical {
+                authoritativeMT5AccountIds.insert(trade.accountId.normalizedAccountIdentity)
+            }
+            let isAuthoritativeMT5Account: (String) -> Bool = { accountId in
+                if accountId.isMT5AccountIdentifier { return true }
+                if authoritativeMT5AccountIds.contains(accountId.normalizedAccountIdentity) { return true }
+                if let matched = accounts.first(where: { $0.id == accountId || $0.id.isEquivalentAccountId(to: accountId) }) {
+                    return authoritativeMT5AccountIds.contains(matched.id.normalizedAccountIdentity)
+                }
+                return false
+            }
+            let knownRemoteAccount: (String) -> Account? = { accountId in
+                if pendingDeletedAccountIds.contains(accountId) || pendingDeletedAccountIds.contains(where: { $0.isEquivalentAccountId(to: accountId) }) {
+                    return nil
+                }
+                guard let matched = accounts.first(where: { $0.id == accountId || $0.id.isEquivalentAccountId(to: accountId) }) else { return nil }
+                if Self.isDemoAccountRecord(matched) { return nil }
+                return matched
+            }
+
+            // Non-canonical reconstructed rows built from MT5 fills are never authoritative.
+            // Delete them from cloud as well so a historical ghost can never be re-downloaded.
+            let remoteGhostTrades = fetchedRemoteTrades.filter { trade in
+                trade.isReconstructedMT5Ghost(onMT5BackedAccount: isAuthoritativeMT5Account(trade.accountId))
+            }
+            for ghost in remoteGhostTrades {
+                do {
+                    try await SupabaseService.shared.deleteTrade(key: ghost.key)
+                    pendingDeletedTradeKeys.remove(ghost.key)
+                    AppLogger.info("Deleted reconstructed MT5 ghost trade from cloud: \(ghost.key)")
+                } catch {
+                    if Self.isCancellation(error) { return false }
+                    pendingDeletedTradeKeys.insert(ghost.key)
+                    ctx.warnings.append("Ghost trade delete deferred (\(ghost.key)): \(error.localizedDescription)")
+                    AppLogger.warning("Deferred ghost trade delete for \(ghost.key): \(error.localizedDescription)")
+                    saveToDisk()
+                }
+            }
+            let remoteGhostKeys = Set(remoteGhostTrades.map(\.key))
+            let remoteTrades = fetchedRemoteTrades.filter { trade in
+                guard !pendingDeletedTradeKeys.contains(trade.key), !remoteGhostKeys.contains(trade.key) else { return false }
+                return knownRemoteAccount(trade.accountId) != nil
+            }
             ctx.tradesCount = remoteTrades.count
+            let remoteKeys = Set(remoteTrades.map(\.key))
             var localTrades = self.trades
             var tradesModified = false
-            for rTrade in remoteTrades {
+            var dirtyTradesToUpload: [Trade] = []
+            for rawRemoteTrade in remoteTrades {
+                var rTrade = rawRemoteTrade
+                if let matched = accounts.first(where: { $0.id == rTrade.accountId || $0.id.isEquivalentAccountId(to: rTrade.accountId) }) {
+                    rTrade.accountId = matched.id
+                }
                 if let idx = localTrades.firstIndex(where: { $0.key == rTrade.key }) {
                     var local = localTrades[idx]
 
@@ -110,19 +297,68 @@ extension TradeDataStore {
                         if local.mfe == nil && rTrade.mfe != nil { local.mfe = rTrade.mfe; mutated = true }
                         if local.maePoints == nil && rTrade.maePoints != nil { local.maePoints = rTrade.maePoints; mutated = true }
                         if local.mfePoints == nil && rTrade.mfePoints != nil { local.mfePoints = rTrade.mfePoints; mutated = true }
+                        let localStamp = local.updatedAt ?? .distantPast
+                        let remoteStamp = rTrade.updatedAt ?? .distantPast
+                        if remoteStamp > localStamp {
+                            local.notes = rTrade.notes
+                            local.tags = rTrade.tags
+                            local.mistakes = rTrade.mistakes
+                            local.rating = rTrade.rating
+                            local.stopLoss = rTrade.stopLoss
+                            local.profitTarget = rTrade.profitTarget
+                            if let rPb = rTrade.playbookId, !rPb.isEmpty { local.playbookId = rPb }
+                            local.reviewedAt = rTrade.reviewedAt
+                            local.updatedAt = rTrade.updatedAt
+                            mutated = true
+                        } else if localStamp > remoteStamp {
+                            // Annotation edits on a broker-synced trade: upload a merged row so remote broker figures stay authoritative.
+                            var merged = rTrade
+                            merged.notes = local.notes
+                            merged.tags = local.tags
+                            merged.mistakes = local.mistakes
+                            merged.rating = local.rating
+                            merged.stopLoss = local.stopLoss
+                            merged.profitTarget = local.profitTarget
+                            if let lPb = local.playbookId, !lPb.isEmpty { merged.playbookId = lPb }
+                            merged.reviewedAt = local.reviewedAt
+                            merged.mae = local.mae ?? rTrade.mae
+                            merged.mfe = local.mfe ?? rTrade.mfe
+                            merged.maePoints = local.maePoints ?? rTrade.maePoints
+                            merged.mfePoints = local.mfePoints ?? rTrade.mfePoints
+                            merged.updatedAt = local.updatedAt
+                            dirtyTradesToUpload.append(merged)
+                        }
                         if mutated {
                             localTrades[idx] = local
                             tradesModified = true
                         }
-                    } else if (local.netPnl != 0 || local.grossPnl != 0) && (rTrade.netPnl == 0 && rTrade.grossPnl == 0) {
-                        // Keep local non-zero PnL if remote has zero PnL
-                    } else if local != rTrade {
-                        var updated = rTrade
-                        if updated.playbookId == nil || updated.playbookId?.isEmpty == true {
-                            updated.playbookId = local.playbookId ?? defaultPlaybook?.id
+                    } else {
+                        let localStamp = local.updatedAt ?? .distantPast
+                        let remoteStamp = rTrade.updatedAt ?? .distantPast
+                        if localStamp > remoteStamp {
+                            // Local is newer: keep local annotations and push them to cloud.
+                            dirtyTradesToUpload.append(local)
+                        } else if (local.netPnl != 0 || local.grossPnl != 0) && (rTrade.netPnl == 0 && rTrade.grossPnl == 0) {
+                            // Keep local non-zero PnL if remote has zero PnL
+                        } else if local != rTrade {
+                            var updated = rTrade
+                            if updated.playbookId == nil || updated.playbookId?.isEmpty == true {
+                                updated.playbookId = local.playbookId ?? defaultPlaybook?.id
+                            }
+                            if remoteStamp >= localStamp {
+                                // Preserve local annotations the remote copy lacks (legacy rows without updated_at)
+                                if (updated.notes == nil || updated.notes?.isEmpty == true) { updated.notes = local.notes }
+                                if updated.tags.isEmpty && !local.tags.isEmpty { updated.tags = local.tags }
+                                if updated.mistakes.isEmpty && !local.mistakes.isEmpty { updated.mistakes = local.mistakes }
+                                if updated.rating == nil { updated.rating = local.rating }
+                                if updated.stopLoss == nil { updated.stopLoss = local.stopLoss }
+                                if updated.profitTarget == nil { updated.profitTarget = local.profitTarget }
+                                if updated.reviewedAt == nil { updated.reviewedAt = local.reviewedAt }
+                            }
+                            localTrades[idx] = updated
+                            tradesModified = true
+                            if updated != rTrade { dirtyTradesToUpload.append(updated) }
                         }
-                        localTrades[idx] = updated
-                        tradesModified = true
                     }
                 } else {
                     var newTrade = rTrade
@@ -132,26 +368,39 @@ extension TradeDataStore {
                     localTrades.append(newTrade)
                     tradesModified = true
                 }
-                if !rTrade.accountId.isEmpty {
-                    if let matched = accounts.first(where: { $0.id.isEquivalentAccountId(to: rTrade.accountId) }) {
-                        if let lastIdx = localTrades.indices.last, localTrades[lastIdx].key == rTrade.key, localTrades[lastIdx].accountId != matched.id {
-                            localTrades[lastIdx].accountId = matched.id
-                            tradesModified = true
-                        }
-                    }
-                }
             }
-            if tradesModified || (ctx.tradesCount > 0 && localTrades.count != self.trades.count) {
+            // Remove only reconstructed non-canonical MT5 ghosts; authoritative canonical open rows
+            // are never pruned from a cloud snapshot because the EA may have written newer state concurrently.
+            let localCountBeforePrune = localTrades.count
+            localTrades.removeAll { trade in
+                guard isAuthoritativeMT5Account(trade.accountId) else { return false }
+                return trade.isReconstructedMT5Ghost(onMT5BackedAccount: true)
+            }
+            if localTrades.count != localCountBeforePrune {
+                AppLogger.info("Removed \(localCountBeforePrune - localTrades.count) reconstructed MT5 ghost trade(s) locally.")
+                tradesModified = true
+            }
+            if tradesModified || localTrades.count != self.trades.count {
                 self.trades = localTrades
                 cleanupLegacyThe5ersCorruptions()
                 deduplicateTrades()
             }
-            if selectedAccountId == "default-acc" || selectedAccountId == "all" || !accounts.contains(where: { $0.id == selectedAccountId || TradeDataStore.isSameAccountId($0.id, selectedAccountId) }) {
-                selectedAccountId = mostRecentActiveAccount?.id ?? visibleAccounts.first?.id ?? accounts.first?.id ?? "default-acc"
+            if selectedAccountId != "all" && (selectedAccountId.isEmpty || !accounts.contains(where: { $0.id == selectedAccountId || $0.id.isEquivalentAccountId(to: selectedAccountId) })) {
+                selectedAccountId = mostRecentActiveAccount?.id ?? visibleAccounts.first?.id ?? accounts.first?.id ?? "all"
             }
-            // Only upload local non-MT5 trades missing on Supabase so stale client copies never overwrite MT5 EA data
-            let remoteKeys = Set(remoteTrades.map(\.key))
-            let tradesToUpload = trades.filter { !$0.key.hasPrefix("mt5_") && !remoteKeys.contains($0.key) }
+            // Upload dirty local edits plus local non-MT5 trades missing on Supabase;
+            // MT5 rows are only uploaded as merged annotation updates built from the remote authoritative row.
+            let dirtyKeys = Set(dirtyTradesToUpload.map(\.key))
+            let missingLocalTrades = trades.filter { trade in
+                guard !remoteKeys.contains(trade.key), !dirtyKeys.contains(trade.key) else { return false }
+                guard !pendingDeletedTradeKeys.contains(trade.key) else { return false }
+                guard knownRemoteAccount(trade.accountId) != nil else { return false }
+                if trade.isMT5Canonical { return false }
+                return !trade.isReconstructedMT5Ghost(onMT5BackedAccount: isAuthoritativeMT5Account(trade.accountId))
+            }
+            let tradesToUpload = (dirtyTradesToUpload + missingLocalTrades).filter { trade in
+                !pendingDeletedTradeKeys.contains(trade.key) && knownRemoteAccount(trade.accountId) != nil
+            }
             if !tradesToUpload.isEmpty {
                 do {
                     try await SupabaseService.shared.upsertTrades(tradesToUpload)
@@ -169,32 +418,87 @@ extension TradeDataStore {
         return true
     }
 
-    /// Supabase sync step: Executions. Returns alse when the sync was cancelled.
+    /// Supabase sync step: Executions. Returns false when the sync was cancelled.
     func syncSupabaseExecutions(_ ctx: inout SupabaseSyncContext) async -> Bool {
         // 3. Synchronize Executions
         do {
-            let remoteExecutions = try await SupabaseService.shared.fetchExecutions(accountId: nil)
+            let fetchedRemoteExecutions = try await SupabaseService.shared.fetchExecutions(accountId: nil)
+                .filter { !pendingDeletedExecutionIds.contains($0.id) }
+            let remoteExecutions: [Execution] = fetchedRemoteExecutions.compactMap { fill in
+                if pendingDeletedAccountIds.contains(fill.accountId) || pendingDeletedAccountIds.contains(where: { $0.isEquivalentAccountId(to: fill.accountId) }) {
+                    return nil
+                }
+                guard let matched = accounts.first(where: { $0.id == fill.accountId || $0.id.isEquivalentAccountId(to: fill.accountId) }) else {
+                    return nil
+                }
+                if Self.isDemoAccountRecord(matched) { return nil }
+                if matched.id == fill.accountId { return fill }
+                return Execution(
+                    id: fill.id,
+                    accountId: matched.id,
+                    symbol: fill.symbol,
+                    side: fill.side,
+                    quantity: fill.quantity,
+                    price: fill.price,
+                    fee: fill.fee,
+                    swap: fill.swap,
+                    executedAt: fill.executedAt,
+                    assetClass: fill.assetClass,
+                    source: fill.source,
+                    contentHash: fill.contentHash,
+                    importMetadataJson: fill.importMetadataJson
+                )
+            }
             ctx.executionsCount = remoteExecutions.count
             if !remoteExecutions.isEmpty {
                 let existingIds = Set(self.executions.map(\.id))
                 let uniqueNew = remoteExecutions.filter {
                     !existingIds.contains($0.id) &&
-                    ($0.contentHash.isEmpty || !executionHashes.contains($0.contentHash))
+                    ($0.contentHash.isEmpty || !executionHashes.contains($0.dedupKey))
                 }
                 if !uniqueNew.isEmpty {
                     var localExecutions = self.executions
+                    var affectedAccountIds = Set<String>()
                     for fill in uniqueNew {
-                        if !fill.contentHash.isEmpty {
-                            executionHashes.insert(fill.contentHash)
-                        }
                         localExecutions.append(fill)
+                        affectedAccountIds.insert(fill.accountId)
                     }
-                    self.executions = TradeDeduplicator.deduplicate(localExecutions)
+                    let cleaned = TradeDeduplicator.deduplicate(localExecutions)
+                    self.executions = cleaned
+                    self.executionHashes = Set(cleaned.filter { !$0.contentHash.isEmpty }.map(\.dedupKey))
+                    for accId in affectedAccountIds where !isMT5BackedAccount(accId) {
+                        rebuildAccount(accountId: accId)
+                    }
                 }
             }
             // Only upload local non-MT5 executions missing on Supabase
             let remoteExecIds = Set(remoteExecutions.map(\.id))
-            let execsToUpload = executions.filter { !$0.id.hasPrefix("mt5-") && !remoteExecIds.contains($0.id) }
+            let execsToUpload: [Execution] = executions.compactMap { fill in
+                guard !fill.id.hasPrefix("mt5-"), !pendingDeletedExecutionIds.contains(fill.id), !remoteExecIds.contains(fill.id) else { return nil }
+                if pendingDeletedAccountIds.contains(fill.accountId) || pendingDeletedAccountIds.contains(where: { $0.isEquivalentAccountId(to: fill.accountId) }) {
+                    return nil
+                }
+                guard let matched = accounts.first(where: { $0.id == fill.accountId || $0.id.isEquivalentAccountId(to: fill.accountId) }) else {
+                    return nil
+                }
+                if Self.isDemoAccountRecord(matched) { return nil }
+                if matched.id == fill.accountId { return fill }
+                return Execution(
+                    id: fill.id,
+                    accountId: matched.id,
+                    symbol: fill.symbol,
+                    side: fill.side,
+                    quantity: fill.quantity,
+                    price: fill.price,
+                    fee: fill.fee,
+                    swap: fill.swap,
+                    executedAt: fill.executedAt,
+                    assetClass: fill.assetClass,
+                    source: fill.source,
+                    contentHash: fill.contentHash,
+                    importMetadataJson: fill.importMetadataJson
+                )
+            }
             if !execsToUpload.isEmpty {
                 do {
                     try await SupabaseService.shared.upsertExecutions(execsToUpload)
@@ -212,7 +516,7 @@ extension TradeDataStore {
         return true
     }
 
-    /// Supabase sync step: Playbooks. Returns alse when the sync was cancelled.
+    /// Supabase sync step: Playbooks. Returns false when the sync was cancelled.
     func syncSupabasePlaybooks(_ ctx: inout SupabaseSyncContext) async -> Bool {
         // Supabase playbooks sync
         do {
@@ -220,12 +524,20 @@ extension TradeDataStore {
             var localPlaybooks = self.playbooks
             var playbooksModified = false
             var playbooksToUpload: [Playbook] = []
+            var tombstoneChanged = false
             
             // 1. Reconcile remote playbooks against local
             for rPb in remotePlaybooks {
                 // If deleted locally, delete from Supabase and skip
-                if deletedPlaybookIds.contains(rPb.id) || (rPb.name.lowercased().contains("test playbook") && deletedPlaybookIds.contains(rPb.id)) {
-                    Task { try? await SupabaseService.shared.deletePlaybook(id: rPb.id) }
+                if deletedPlaybookIds.contains(rPb.id) {
+                    do {
+                        try await SupabaseService.shared.deletePlaybook(id: rPb.id)
+                        deletedPlaybookIds.remove(rPb.id)
+                        tombstoneChanged = true
+                    } catch {
+                        if Self.isCancellation(error) { return false }
+                        AppLogger.warning("Remote playbook deletion deferred for \(rPb.id): \(error.localizedDescription)")
+                    }
                     continue
                 }
                 
@@ -233,8 +545,8 @@ extension TradeDataStore {
                     let local = localPlaybooks[idx]
                     // Check if content differs
                     if local.name != rPb.name || local.description != rPb.description || local.rules != rPb.rules {
-                        // Conflict resolution: if local was edited, keep local and upload to Supabase
-                        if local.updatedAt >= rPb.createdAt {
+                        // Conflict resolution: newest updatedAt wins
+                        if local.updatedAt >= rPb.updatedAt {
                             playbooksToUpload.append(local)
                         } else {
                             // Remote is newer: adopt remote
@@ -264,7 +576,7 @@ extension TradeDataStore {
                 playbooksModified = true
             }
             
-            if playbooksModified {
+            if playbooksModified || tombstoneChanged {
                 self.playbooks = localPlaybooks
                 saveToDisk(immediate: true)
             }
@@ -285,11 +597,12 @@ extension TradeDataStore {
         return true
     }
 
-    /// Supabase sync step: JournalDays. Returns alse when the sync was cancelled.
+    /// Supabase sync step: JournalDays. Returns false when the sync was cancelled.
     func syncSupabaseJournalDays(_ ctx: inout SupabaseSyncContext) async -> Bool {
         // Supabase journal_days (calendar notes) sync
         do {
-            let remoteNotes = try await SupabaseService.shared.fetchJournalDays()
+            let allRemoteNotes = try await SupabaseService.shared.fetchJournalDays()
+            let remoteNotes = allRemoteNotes.filter { !pendingDeletedJournalDates.contains($0.date) }
             for rNote in remoteNotes {
                 if let local = calendarNotes[rNote.date] {
                     if rNote.updatedAt >= local.updatedAt {
@@ -302,10 +615,16 @@ extension TradeDataStore {
                 }
             }
             let localNotesToUpload = calendarNotes.values.filter { local in
-                !remoteNotes.contains(where: { $0.date == local.date && $0.updatedAt >= local.updatedAt })
+                !pendingDeletedJournalDates.contains(local.date) &&
+                !allRemoteNotes.contains(where: { $0.date == local.date && $0.updatedAt >= local.updatedAt })
             }
             if !localNotesToUpload.isEmpty {
-                try? await SupabaseService.shared.upsertJournalDays(Array(localNotesToUpload))
+                do {
+                    try await SupabaseService.shared.upsertJournalDays(Array(localNotesToUpload))
+                } catch {
+                    if Self.isCancellation(error) { return false }
+                    AppLogger.warning("Supabase journal_days upsert warning: \(error.localizedDescription)")
+                }
             }
         } catch {
             if Self.isCancellation(error) { return false }
@@ -314,14 +633,21 @@ extension TradeDataStore {
         return true
     }
 
-    /// Supabase sync step: PropAccounts. Returns alse when the sync was cancelled.
+    /// Supabase sync step: PropAccounts. Returns false when the sync was cancelled.
     func syncSupabasePropAccounts(_ ctx: inout SupabaseSyncContext) async -> Bool {
         // 4. Synchronize Prop Accounts
         do {
             let remotePropAccounts = try await SupabaseService.shared.fetchPropAccounts()
             ctx.propCount = remotePropAccounts.count
             for rAcc in remotePropAccounts {
-                if let idx = propAccounts.firstIndex(where: { $0.id.isEquivalentAccountId(to: rAcc.id) }) {
+                if pendingDeletedPropAccountIds.contains(rAcc.id) || pendingDeletedPropAccountIds.contains(where: { $0.isEquivalentAccountId(to: rAcc.id) }) {
+                    continue
+                }
+                if let jId = rAcc.journalAccountId,
+                   pendingDeletedAccountIds.contains(jId) || pendingDeletedAccountIds.contains(where: { $0.isEquivalentAccountId(to: jId) }) {
+                    continue
+                }
+                if let idx = propAccounts.firstIndex(where: { $0.id == rAcc.id || $0.id.isEquivalentAccountId(to: rAcc.id) }) {
                     let local = propAccounts[idx]
                     if local.firm == "The5ers" {
                         var merged = local
@@ -354,9 +680,14 @@ extension TradeDataStore {
                 }
             }
             
-            if !propAccounts.isEmpty {
+            let propAccountsToUpload = propAccounts.filter { p in
+                !pendingDeletedPropAccountIds.contains(p.id) &&
+                !pendingDeletedPropAccountIds.contains(where: { $0.isEquivalentAccountId(to: p.id) }) &&
+                !(p.journalAccountId.map { pendingDeletedAccountIds.contains($0) || pendingDeletedAccountIds.contains(where: { d in d.isEquivalentAccountId(to: $0) }) } ?? false)
+            }
+            if !propAccountsToUpload.isEmpty {
                 do {
-                    try await SupabaseService.shared.upsertPropAccounts(propAccounts)
+                    try await SupabaseService.shared.upsertPropAccounts(propAccountsToUpload)
                 } catch {
                     if Self.isCancellation(error) { return false }
                     AppLogger.warning("Supabase prop accounts upsert warning: \(error.localizedDescription)")
@@ -370,11 +701,15 @@ extension TradeDataStore {
         return true
     }
 
-    /// Supabase sync step: PropEntries. Returns alse when the sync was cancelled.
+    /// Supabase sync step: PropEntries. Returns false when the sync was cancelled.
     func syncSupabasePropEntries(_ ctx: inout SupabaseSyncContext) async -> Bool {
         do {
             let remotePropEntries = try await SupabaseService.shared.fetchPropEntries()
             for rEntry in remotePropEntries {
+                if pendingDeletedPropEntryIds.contains(rEntry.id) { continue }
+                if let aId = rEntry.accountId, pendingDeletedPropAccountIds.contains(aId) || pendingDeletedPropAccountIds.contains(where: { $0.isEquivalentAccountId(to: aId) }) {
+                    continue
+                }
                 if let idx = propEntries.firstIndex(where: { $0.id == rEntry.id }) {
                     if rEntry.revision >= propEntries[idx].revision {
                         propEntries[idx] = rEntry
@@ -407,9 +742,17 @@ extension TradeDataStore {
                 }
             }
             
-            if !propEntries.isEmpty {
+            let propEntriesToUpload = propEntries.filter { entry in
+                guard !pendingDeletedPropEntryIds.contains(entry.id) else { return false }
+                if let aId = entry.accountId,
+                   pendingDeletedPropAccountIds.contains(aId) || pendingDeletedPropAccountIds.contains(where: { $0.isEquivalentAccountId(to: aId) }) {
+                    return false
+                }
+                return true
+            }
+            if !propEntriesToUpload.isEmpty {
                 do {
-                    try await SupabaseService.shared.upsertPropEntries(propEntries)
+                    try await SupabaseService.shared.upsertPropEntries(propEntriesToUpload)
                 } catch {
                     if Self.isCancellation(error) { return false }
                     AppLogger.warning("Supabase prop entries upsert warning: \(error.localizedDescription)")
@@ -423,36 +766,40 @@ extension TradeDataStore {
         return true
     }
 
-    /// Supabase sync step: PropReceipts. Returns alse when the sync was cancelled.
+    /// Supabase sync step: PropReceipts. Returns false when the sync was cancelled.
     func syncSupabasePropReceipts(_ ctx: inout SupabaseSyncContext) async -> Bool {
         do {
             let remotePropReceipts = try await SupabaseService.shared.fetchPropReceipts()
             for rRcpt in remotePropReceipts {
+                if pendingDeletedPropEntryIds.contains(rRcpt.payoutId) { continue }
                 if let idx = propReceipts.firstIndex(where: { $0.id == rRcpt.id }) {
-                    propReceipts[idx] = rRcpt
+                    let local = propReceipts[idx]
+                    if local.voided {
+                        // Local void wins until synced.
+                    } else if rRcpt.voided {
+                        propReceipts[idx] = rRcpt
+                    } else if local != rRcpt {
+                        // Receipts are immutable apart from void state; keep local edits.
+                    }
                 } else {
                     propReceipts.append(rRcpt)
                 }
             }
             deduplicatePropReceipts()
-            reconcileReceiptsToEntries()
             
             let validEntryIds = Set(propEntries.map { $0.id })
-            var validReceipts: [PropReceiptItem] = []
-            for var rcpt in propReceipts {
+            var receiptsToUpload: [PropReceiptItem] = []
+            for rcpt in propReceipts {
                 if validEntryIds.contains(rcpt.payoutId) {
-                    validReceipts.append(rcpt)
-                } else if let matched = propEntries.first(where: { $0.id.contains(rcpt.payoutId) || rcpt.payoutId.contains($0.id) }) {
-                    rcpt.payoutId = matched.id
-                    validReceipts.append(rcpt)
+                    receiptsToUpload.append(rcpt)
                 } else {
-                    AppLogger.warning("Supabase sync: Skipping receipt \(rcpt.id) because referenced payout entry \(rcpt.payoutId) does not exist.")
+                    AppLogger.warning("Supabase sync: Keeping local receipt \(rcpt.id) but skipping upload because payout entry \(rcpt.payoutId) is not present locally.")
                 }
             }
             
-            if !validReceipts.isEmpty {
+            if !receiptsToUpload.isEmpty {
                 do {
-                    try await SupabaseService.shared.upsertPropReceipts(validReceipts)
+                    try await SupabaseService.shared.upsertPropReceipts(receiptsToUpload)
                 } catch {
                     if Self.isCancellation(error) { return false }
                     AppLogger.warning("Supabase prop receipts upsert warning: \(error.localizedDescription)")
@@ -466,7 +813,7 @@ extension TradeDataStore {
         return true
     }
 
-    /// Supabase sync step: PropAudits. Returns alse when the sync was cancelled.
+    /// Supabase sync step: PropAudits. Returns false when the sync was cancelled.
     func syncSupabasePropAudits(_ ctx: inout SupabaseSyncContext) async -> Bool {
         do {
             let remotePropAudits = try await SupabaseService.shared.fetchPropAudits()
@@ -496,229 +843,51 @@ extension TradeDataStore {
         return true
     }
 
-    /// Supabase sync step: AttachmentsSettingsAndNotebook. Returns alse when the sync was cancelled.
-    func syncSupabaseAttachmentsSettingsAndNotebook(_ ctx: inout SupabaseSyncContext) async -> Bool {
-        // 5. Synchronize Attachments
-        do {
-            let remoteAttachments = try await SupabaseService.shared.fetchAttachments()
-            for rAtt in remoteAttachments {
-                if !attachments.contains(where: { $0.id == rAtt.id }) {
-                    attachments.append(rAtt)
-                }
-            }
-        } catch {
-            if Self.isCancellation(error) { return false }
-            AppLogger.warning("Supabase attachments warning: \(error.localizedDescription)")
-        }
-
-        // 6. Synchronize Settings (AI Configuration)
-        do {
-            let remoteSettings = try await SupabaseService.shared.fetchSettings()
-            var localSettingsToUpload: [JournalSettingRecord] = []
-            
-
-            // Sync AI Configuration across devices
-            if let remoteAi = remoteSettings.first(where: { $0.key == "ai_reflection" })?.value, !remoteAi.isEmpty {
-                if let data = remoteAi.data(using: .utf8), let decoded = try? JSONDecoder().decode(AiSettingsConfig.self, from: data) {
-                    if self.aiSettings == .default && decoded != .default {
-                        self.aiSettings = decoded
-                    }
-                }
-            } else if self.aiSettings != .default {
-                if let data = try? JSONEncoder().encode(self.aiSettings), let jsonStr = String(data: data, encoding: .utf8) {
-                    localSettingsToUpload.append(JournalSettingRecord(key: "ai_reflection", value: jsonStr))
-                }
-            }
-            
-            if !localSettingsToUpload.isEmpty {
-                try? await SupabaseService.shared.upsertSettings(localSettingsToUpload)
-            }
-        } catch {
-            AppLogger.warning("Supabase settings sync warning: \(error.localizedDescription)")
-        }
-
-        // 7. Synchronize Notebook Folders & Notes
-        do {
-            let remoteFolders = try await SupabaseService.shared.fetchFolders()
-            for rF in remoteFolders {
-                if let idx = folders.firstIndex(where: { $0.id == rF.id }) {
-                    if rF.deletedAt != nil && folders[idx].deletedAt == nil {
-                        folders[idx].deletedAt = rF.deletedAt
-                    } else if folders[idx].name != rF.name {
-                        folders[idx].name = rF.name
-                    }
-                } else {
-                    folders.append(rF)
-                }
-            }
-            let foldersToUpload = folders.filter { local in
-                !remoteFolders.contains(where: { $0.id == local.id })
-            }
-            if !foldersToUpload.isEmpty {
-                try? await SupabaseService.shared.upsertFolders(foldersToUpload)
-            }
-            
-            let remoteNotes = try await SupabaseService.shared.fetchNotes()
-            for rN in remoteNotes {
-                if let idx = notebookNotes.firstIndex(where: { $0.id == rN.id }) {
-                    if rN.updatedAt >= notebookNotes[idx].updatedAt {
-                        notebookNotes[idx] = rN
-                    }
-                } else {
-                    notebookNotes.append(rN)
-                }
-            }
-            let notesToUpload = notebookNotes.filter { local in
-                !remoteNotes.contains(where: { $0.id == local.id && $0.updatedAt >= local.updatedAt })
-            }
-            if !notesToUpload.isEmpty {
-                try? await SupabaseService.shared.upsertNotes(notesToUpload)
-            }
-        } catch {
-            if Self.isCancellation(error) { return false }
-            AppLogger.warning("Supabase notebook sync warning: \(error.localizedDescription)")
-        }
-        return true
-    }
-
-    /// Supabase sync step: ProgressRoutines. Returns alse when the sync was cancelled.
-    func syncSupabaseProgressRoutines(_ ctx: inout SupabaseSyncContext) async -> Bool {
-        // 8. Synchronize Progress Rules (Routines) & Checks
-        do {
-            let remoteRules = try await SupabaseService.shared.fetchProgressRules()
-            var localRules = self.progressRules
-            var rulesModified = false
-            var rulesToUpload: [ProgressRule] = []
-            
-            for rRule in remoteRules {
-                // If permanently deleted locally, enforce deletion on Supabase and skip
-                if deletedProgressRuleIds.contains(rRule.id) {
-                    Task { try? await SupabaseService.shared.deleteProgressRule(id: rRule.id) }
-                    continue
-                }
-                
-                if let idx = localRules.firstIndex(where: { $0.id == rRule.id }) {
-                    let local = localRules[idx]
-                    if local.title != rRule.title || local.stage != rRule.stage || local.weekdaysJson != rRule.weekdaysJson || local.archivedAt != rRule.archivedAt {
-                        if local.archivedAt != nil && rRule.archivedAt == nil {
-                            rulesToUpload.append(local)
-                        } else {
-                            localRules[idx] = rRule
-                            rulesModified = true
-                        }
-                    }
-                } else {
-                    localRules.append(rRule)
-                    rulesModified = true
-                }
-            }
-            
-            for localRule in localRules {
-                if deletedProgressRuleIds.contains(localRule.id) { continue }
-                if !remoteRules.contains(where: { $0.id == localRule.id }) {
-                    rulesToUpload.append(localRule)
-                }
-            }
-            
-            let countBefore = localRules.count
-            localRules.removeAll { deletedProgressRuleIds.contains($0.id) }
-            if localRules.count != countBefore {
-                rulesModified = true
-            }
-            
-            if rulesModified {
-                await MainActor.run {
-                    self.progressRules = localRules
-                    self.saveToDisk(immediate: true)
-                    self.objectWillChange.send()
-                }
-            }
-            
-            if !rulesToUpload.isEmpty {
-                do {
-                    try await SupabaseService.shared.upsertProgressRules(rulesToUpload)
-                    AppLogger.info("Supabase sync uploaded \(rulesToUpload.count) progress rules")
-                } catch {
-                    AppLogger.warning("Supabase upsertProgressRules failed: \(error.localizedDescription)")
-                }
-            }
-            
-            let remoteChecks = try await SupabaseService.shared.fetchProgressChecks()
-            var localChecks = self.progressChecks
-            var checksModified = false
-            var checksToUpload: [ProgressCheck] = []
-            
-            for rCheck in remoteChecks {
-                if deletedProgressRuleIds.contains(rCheck.ruleId) {
-                    Task { try? await SupabaseService.shared.deleteProgressCheck(id: rCheck.id) }
-                    continue
-                }
-                if let idx = localChecks.firstIndex(where: { ($0.ruleId == rCheck.ruleId && $0.date == rCheck.date) || $0.id == rCheck.id }) {
-                    if localChecks[idx].done != rCheck.done {
-                        localChecks[idx].done = rCheck.done
-                        checksModified = true
-                    }
-                } else {
-                    localChecks.append(rCheck)
-                    checksModified = true
-                }
-            }
-            
-            for localCheck in localChecks {
-                if deletedProgressRuleIds.contains(localCheck.ruleId) { continue }
-                if !remoteChecks.contains(where: { ($0.ruleId == localCheck.ruleId && $0.date == localCheck.date) || $0.id == localCheck.id }) {
-                    checksToUpload.append(localCheck)
-                }
-            }
-            
-            let checkCountBefore = localChecks.count
-            localChecks.removeAll { deletedProgressRuleIds.contains($0.ruleId) }
-            if localChecks.count != checkCountBefore {
-                checksModified = true
-            }
-            
-            if checksModified {
-                await MainActor.run {
-                    self.progressChecks = localChecks
-                    self.saveToDisk(immediate: true)
-                    self.objectWillChange.send()
-                }
-            }
-            
-            if !checksToUpload.isEmpty {
-                do {
-                    try await SupabaseService.shared.upsertProgressChecks(checksToUpload)
-                    AppLogger.info("Supabase sync uploaded \(checksToUpload.count) progress checks")
-                } catch {
-                    AppLogger.warning("Supabase upsertProgressChecks failed: \(error.localizedDescription)")
-                }
-            }
-        } catch {
-            if Self.isCancellation(error) { return false }
-            AppLogger.warning("Supabase progress rules/checks sync warning: \(error.localizedDescription)")
-        }
-        return true
-    }
-
-    /// Supabase sync step: MissedTrades. Returns alse when the sync was cancelled.
+    /// Supabase sync step: MissedTrades. Returns false when the sync was cancelled.
     func syncSupabaseMissedTrades(_ ctx: inout SupabaseSyncContext) async -> Bool {
         // 9. Synchronize Missed Trades
         do {
-            let remoteMissed = try await SupabaseService.shared.fetchMissedTrades()
+            let fetchedMissed = try await SupabaseService.shared.fetchMissedTrades()
+            let remoteMissed = fetchedMissed.filter { !pendingDeletedMissedTradeIds.contains($0.id) }
+            var localMissed = self.missedTrades
+            var missedModified = false
+            var missedToUpload: [MissedTrade] = []
             for rMissed in remoteMissed {
-                if let idx = missedTrades.firstIndex(where: { $0.id == rMissed.id }) {
-                    if missedTrades[idx].symbol != rMissed.symbol || missedTrades[idx].notes != rMissed.notes || missedTrades[idx].archivedAt != rMissed.archivedAt {
-                        missedTrades[idx] = rMissed
+                if let idx = localMissed.firstIndex(where: { $0.id == rMissed.id }) {
+                    let local = localMissed[idx]
+                    if local == rMissed { continue }
+                    if local.archivedAt != nil && rMissed.archivedAt == nil {
+                        missedToUpload.append(local)
+                    } else if rMissed.archivedAt != nil {
+                        localMissed[idx] = rMissed
+                        missedModified = true
+                    } else {
+                        missedToUpload.append(local)
                     }
                 } else {
-                    missedTrades.append(rMissed)
+                    localMissed.append(rMissed)
+                    missedModified = true
                 }
             }
-            let missedToUpload = missedTrades.filter { local in
-                !remoteMissed.contains(where: { $0.id == local.id })
+            if missedModified {
+                self.missedTrades = localMissed
+                saveToDisk(immediate: true)
             }
-            if !missedToUpload.isEmpty {
-                try? await SupabaseService.shared.upsertMissedTrades(missedToUpload)
+            let remoteIds = Set(remoteMissed.map(\.id))
+            let dirtyIds = Set(missedToUpload.map(\.id))
+            let missingLocal = localMissed.filter { local in
+                !pendingDeletedMissedTradeIds.contains(local.id) &&
+                !remoteIds.contains(local.id) &&
+                !dirtyIds.contains(local.id)
+            }
+            let uploadPayload = (missedToUpload + missingLocal).filter { !pendingDeletedMissedTradeIds.contains($0.id) }
+            if !uploadPayload.isEmpty {
+                do {
+                    try await SupabaseService.shared.upsertMissedTrades(uploadPayload)
+                } catch {
+                    if Self.isCancellation(error) { return false }
+                    AppLogger.warning("Supabase missed trades upsert warning: \(error.localizedDescription)")
+                }
             }
         } catch {
             if Self.isCancellation(error) { return false }

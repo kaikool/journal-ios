@@ -48,16 +48,28 @@ public enum AIToolDispatcher {
         }
         if let out = args?.outcome?.lowercased() {
             if out.contains("win") {
-                filtered = filtered.filter { $0.netPnl > 0 }
+                filtered = filtered.filter { $0.status.isClosed && $0.netPnl > 0 }
             } else if out.contains("loss") {
-                filtered = filtered.filter { $0.netPnl < 0 }
+                filtered = filtered.filter { $0.status.isClosed && $0.netPnl < 0 }
+            } else if out.contains("break") || out.contains("be") {
+                filtered = filtered.filter { $0.status.isClosed && $0.netPnl == 0 }
+            }
+        }
+        
+        if let limit = args?.limit {
+            if limit <= 0 {
+                filtered = []
+            } else {
+                filtered = Array(filtered.prefix(limit))
             }
         }
         
         let totalCount = filtered.count
-        let wins = filtered.filter { $0.netPnl > 0 }.count
-        let losses = filtered.filter { $0.netPnl < 0 }.count
-        let winRate = totalCount > 0 ? (Double(wins) / Double(totalCount)) * 100.0 : 0.0
+        let closedTrades = filtered.filter { $0.status.isClosed }
+        let wins = closedTrades.filter { $0.netPnl > 0 }.count
+        let losses = closedTrades.filter { $0.netPnl < 0 }.count
+        let decidedCount = wins + losses
+        let winRate = decidedCount > 0 ? (Double(wins) / Double(decidedCount)) * 100.0 : 0.0
         let totalPnl = filtered.reduce(Decimal.zero) { $0 + $1.netPnl }
         
         let summaryDict: [String: Any] = [
@@ -92,10 +104,24 @@ public enum AIToolDispatcher {
             let maxItems: Int?
         }
         let args = (try? JSONDecoder().decode(Args.self, from: call.argumentsJson.data(using: .utf8) ?? Data()))
-        let mems = AIAdvisorMemoryEngine.shared.getSelectiveMemoriesForPrompt(
-            symbol: args?.symbol,
-            maxItems: args?.maxItems ?? 5
-        )
+        let maxItems = max(0, args?.maxItems ?? 5)
+        let normalizedCategory = args?.category?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let mems: [AIMemoryRecord]
+        if let categoryRaw = normalizedCategory, !categoryRaw.isEmpty,
+           let category = AIMemoryCategory(rawValue: categoryRaw) {
+            let eligible = AIAdvisorMemoryEngine.shared.getMemories(
+                category: category,
+                status: nil,
+                symbol: args?.symbol,
+                limit: 500
+            ).filter { $0.status == .active || $0.status == .verified }
+            mems = Array(eligible.prefix(maxItems))
+        } else {
+            mems = AIAdvisorMemoryEngine.shared.getSelectiveMemoriesForPrompt(
+                symbol: args?.symbol,
+                maxItems: maxItems
+            )
+        }
         
         var items: [[String: String]] = []
         var mdLines: [String] = ["| Loại | Cặp | Tiêu đề | Nội dung | Trạng thái |", "| :--- | :--- | :--- | :--- | :--- |"]
@@ -197,12 +223,33 @@ public enum AIToolDispatcher {
         }
         
         let pnlVal = NSDecimalNumber(decimal: trade.netPnl).doubleValue
-        let md = "Giao dịch \(trade.symbol) (\(trade.direction.rawValue.uppercased())): Lợi nhuận ròng = \(Formatters.currency(trade.netPnl))"
+        func excursionValue(_ value: Decimal?) -> Any {
+            guard let value else { return NSNull() }
+            return NSDecimalNumber(decimal: value).doubleValue
+        }
+        
+        let payload: [String: Any] = [
+            "tradeId": trade.id,
+            "symbol": trade.symbol,
+            "direction": trade.direction.rawValue,
+            "pnl": pnlVal,
+            "mae": excursionValue(trade.mae),
+            "mfe": excursionValue(trade.mfe),
+            "maePoints": excursionValue(trade.maePoints),
+            "mfePoints": excursionValue(trade.mfePoints)
+        ]
+        let outJson = (try? String(data: JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), encoding: .utf8)) ?? "{}"
+        
+        let maeText = trade.mae.map { Formatters.currency($0) } ?? "N/A"
+        let mfeText = trade.mfe.map { Formatters.currency($0) } ?? "N/A"
+        let maePointsText = trade.maePoints.map { Formatters.points($0) } ?? "N/A"
+        let mfePointsText = trade.mfePoints.map { Formatters.points($0) } ?? "N/A"
+        let md = "Giao dịch \(trade.symbol) (\(trade.direction.rawValue.uppercased())): Lợi nhuận ròng = \(Formatters.currency(trade.netPnl)) | MAE = \(maeText) (\(maePointsText)) | MFE = \(mfeText) (\(mfePointsText))"
         return AIToolResult(
             callId: call.id,
             toolName: .queryTradeExcursions,
             isSuccess: true,
-            outputJson: "{\"tradeId\":\"\(trade.id)\",\"symbol\":\"\(trade.symbol)\",\"pnl\":\(pnlVal)}",
+            outputJson: outJson,
             formattedMarkdown: md
         )
     }

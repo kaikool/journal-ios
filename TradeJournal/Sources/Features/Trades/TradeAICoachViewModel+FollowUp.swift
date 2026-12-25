@@ -6,6 +6,9 @@ extension TradeAICoachViewModel {
     
     public func buildLivePositionSnapshot(dataStore: TradeDataStore, isVi: Bool) -> String {
         let currentTrade = dataStore.trades.first(where: { $0.key == trade.key }) ?? trade
+        let accountCurrency = dataStore.accounts.first(where: { $0.id == currentTrade.accountId })?.currency
+            ?? dataStore.accounts.first(where: { $0.id == dataStore.selectedAccountId })?.currency
+            ?? "USD"
         let latestBar = activeBars?.last
         let curPrice: Decimal = {
             if let barClose = latestBar?.close {
@@ -58,7 +61,7 @@ extension TradeAICoachViewModel {
                 return currentTrade.netPnl
             }
         }()
-        let unpnlStr = Formatters.formatPnL(unpnl, currency: "USD")
+        let unpnlStr = Formatters.formatPnL(unpnl, currency: accountCurrency)
         
         // R Multiple
         let rMultStr: String = {
@@ -150,10 +153,13 @@ extension TradeAICoachViewModel {
         
         let chartBase64 = selectedChartImage?.jpegData(compressionQuality: 0.85)?.base64EncodedString()
         
-        Task {
+        followUpTask?.cancel()
+        followUpTask = Task { [weak self] in
+            guard let self else { return }
             if self.isOpen || self.activeBars == nil {
-                await refreshActiveBars(dataStore: dataStore, force: true)
+                await self.refreshActiveBars(dataStore: dataStore, force: true)
             }
+            guard !Task.isCancelled else { return }
             
             var historyToSend: [AICoachMessage] = []
             if !self.coachingResult.isEmpty {
@@ -162,17 +168,17 @@ extension TradeAICoachViewModel {
             historyToSend.append(contentsOf: self.followUpMessages)
             
             let isVi = (dataStore.aiSettings.language.isEmpty || dataStore.aiSettings.language == "vi")
-            let liveSnapshot = buildLivePositionSnapshot(dataStore: dataStore, isVi: isVi)
+            let liveSnapshot = self.buildLivePositionSnapshot(dataStore: dataStore, isVi: isVi)
             
             var promptComponents: [String] = []
             promptComponents.append(isVi ? "CÂU HỎI CỦA TRADER:\n\"\(q)\"" : "TRADER INQUIRY:\n\"\(q)\"")
             promptComponents.append(liveSnapshot)
 
-            if let b = activeBars, !b.isEmpty {
+            if let b = self.activeBars, !b.isEmpty {
                 let h1Series = AIPromptBuilder.buildH1CandleSeriesSummary(
                     bars: b,
                     count: 15,
-                    symbol: trade.symbol,
+                    symbol: self.trade.symbol,
                     isVi: isVi
                 )
                 let h1Block = isVi ? """
@@ -217,14 +223,18 @@ extension TradeAICoachViewModel {
                     sessionSummary: nil,
                     conversationHistory: historyToSend
                 )
+                guard !Task.isCancelled else { return }
                 self.followUpMessages.append(AICoachMessage(role: "assistant", content: response))
                 self.isSubmittingFollowUp = false
+                self.followUpTask = nil
                 self.isSavedToNotes = false
                 self.isSavedToNotebook = false
                 AICoachSessionStore.shared.save(key: self.trade.key, result: self.coachingResult, followUps: self.followUpMessages)
             } catch {
+                if Task.isCancelled { return }
                 self.followUpMessages.append(AICoachMessage(role: "assistant", content: "Error: \(error.localizedDescription)"))
                 self.isSubmittingFollowUp = false
+                self.followUpTask = nil
             }
         }
     }

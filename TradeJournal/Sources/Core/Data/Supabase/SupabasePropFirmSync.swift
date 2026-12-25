@@ -5,11 +5,7 @@ extension SupabaseService {
     
     public func fetchPropAccounts() async throws -> [PropAccountItem] {
         guard isConfigured else { return [] }
-        let endpoint = "prop_accounts?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabasePropAccountRecord.self, from: data)
+        let records = try await fetchPaginated(SupabasePropAccountRecord.self, baseEndpoint: "prop_accounts", order: "id.asc")
         return records.map { $0.toItem() }
     }
     
@@ -21,20 +17,14 @@ extension SupabaseService {
 
     public func deletePropAccount(id: String) async throws {
         guard isConfigured else { return }
-        _ = try? await session.data(for: try makeRequest(endpoint: "prop_entries?account_id=eq.\(id)", method: "DELETE"))
-        let endpoint = "prop_accounts?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "prop_entries?\(eqFilter("account_id", id))")
+        try await deleteOptionalAuditRows(endpoint: "prop_audit?\(eqFilter("entity_id", id))")
+        try await deleteRows(endpoint: "prop_accounts?\(eqFilter("id", id))")
     }
     
     public func fetchPropEntries() async throws -> [PropEntryItem] {
         guard isConfigured else { return [] }
-        let endpoint = "prop_entries?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabasePropEntryRecord.self, from: data)
+        let records = try await fetchPaginated(SupabasePropEntryRecord.self, baseEndpoint: "prop_entries", order: "id.asc")
         return records.map { $0.toItem() }
     }
     
@@ -46,20 +36,14 @@ extension SupabaseService {
 
     public func deletePropEntry(id: String) async throws {
         guard isConfigured else { return }
-        _ = try? await session.data(for: try makeRequest(endpoint: "prop_receipts?payout_id=eq.\(id)", method: "DELETE"))
-        let endpoint = "prop_entries?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "prop_receipts?\(eqFilter("payout_id", id))")
+        try await deleteOptionalAuditRows(endpoint: "prop_audit?\(eqFilter("entity_id", id))")
+        try await deleteRows(endpoint: "prop_entries?\(eqFilter("id", id))")
     }
     
     public func fetchPropReceipts() async throws -> [PropReceiptItem] {
         guard isConfigured else { return [] }
-        let endpoint = "prop_receipts?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabasePropReceiptRecord.self, from: data)
+        let records = try await fetchPaginated(SupabasePropReceiptRecord.self, baseEndpoint: "prop_receipts", order: "id.asc")
         return records.map { $0.toItem() }
     }
     
@@ -71,11 +55,7 @@ extension SupabaseService {
     
     public func fetchPropAudits() async throws -> [PropAuditItem] {
         guard isConfigured else { return [] }
-        let endpoint = "prop_audit?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabasePropAuditRecord.self, from: data)
+        let records = try await fetchPaginated(SupabasePropAuditRecord.self, baseEndpoint: "prop_audit", order: "id.asc")
         return records.map { $0.toItem() }
     }
     
@@ -87,10 +67,7 @@ extension SupabaseService {
 
     public func deleteProgressRule(id: String) async throws {
         guard isConfigured else { return }
-        _ = try? await session.data(for: try makeRequest(endpoint: "progress_checks?rule_id=eq.\(id)", method: "DELETE"))
-        let endpoint = "progress_rules?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "progress_checks?\(eqFilter("rule_id", id))")
+        try await deleteRows(endpoint: "progress_rules?\(eqFilter("id", id))")
     }
 }

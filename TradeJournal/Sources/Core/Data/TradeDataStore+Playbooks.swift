@@ -7,6 +7,7 @@ extension TradeDataStore {
     // MARK: - Missed Trades
     
     public func saveMissedTrade(_ trade: MissedTrade) {
+        pendingDeletedMissedTradeIds.remove(trade.id)
         if let idx = missedTrades.firstIndex(where: { $0.id == trade.id }) {
             missedTrades[idx] = trade
         } else {
@@ -15,17 +16,28 @@ extension TradeDataStore {
         saveToDisk()
         Task {
             if SupabaseService.shared.isConfigured {
-                try? await SupabaseService.shared.upsertMissedTrades([trade])
+                do {
+                    try await SupabaseService.shared.upsertMissedTrades([trade])
+                } catch {
+                    AppLogger.warning("Supabase missed trade upload deferred for \(trade.id): \(error.localizedDescription)")
+                }
             }
         }
     }
     
     public func deleteMissedTrade(id: String) {
         missedTrades.removeAll(where: { $0.id == id })
+        pendingDeletedMissedTradeIds.insert(id)
         saveToDisk(immediate: true)
         Task {
             if SupabaseService.shared.isConfigured {
-                try? await SupabaseService.shared.deleteMissedTrade(id: id)
+                do {
+                    try await SupabaseService.shared.deleteMissedTrade(id: id)
+                    pendingDeletedMissedTradeIds.remove(id)
+                    saveToDisk()
+                } catch {
+                    AppLogger.warning("Remote missed trade deletion deferred for \(id): \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -41,7 +53,11 @@ extension TradeDataStore {
             let updated = missedTrades[idx]
             Task {
                 if SupabaseService.shared.isConfigured {
-                    try? await SupabaseService.shared.upsertMissedTrades([updated])
+                    do {
+                        try await SupabaseService.shared.upsertMissedTrades([updated])
+                    } catch {
+                        AppLogger.warning("Supabase missed trade archive upload deferred for \(id): \(error.localizedDescription)")
+                    }
                 }
             }
         }
@@ -62,18 +78,20 @@ extension TradeDataStore {
     
     public func saveProgressRule(_ rule: ProgressRule) {
         deletedProgressRuleIds.remove(rule.id)
-        if let idx = progressRules.firstIndex(where: { $0.id == rule.id }) {
-            progressRules[idx] = rule
+        var stored = rule
+        stored.updatedAt = JournalIds.nowIso()
+        if let idx = progressRules.firstIndex(where: { $0.id == stored.id }) {
+            progressRules[idx] = stored
         } else {
-            progressRules.append(rule)
+            progressRules.append(stored)
         }
         saveToDisk(immediate: true)
         objectWillChange.send()
         Task {
             if SupabaseService.shared.isConfigured {
                 do {
-                    try await SupabaseService.shared.upsertProgressRules([rule])
-                    AppLogger.info("Successfully synced progress rule '\(rule.title)' to Supabase")
+                    try await SupabaseService.shared.upsertProgressRules([stored])
+                    AppLogger.info("Successfully synced progress rule '\(stored.title)' to Supabase")
                 } catch {
                     AppLogger.warning("Supabase upsertProgressRules failed: \(error.localizedDescription)")
                 }
@@ -102,11 +120,16 @@ extension TradeDataStore {
     public func archiveProgressRule(id: String) {
         guard let idx = progressRules.firstIndex(where: { $0.id == id }) else { return }
         progressRules[idx].archivedAt = JournalIds.nowIso()
+        progressRules[idx].updatedAt = JournalIds.nowIso()
         let updated = progressRules[idx]
         saveToDisk(immediate: true)
         Task {
             if SupabaseService.shared.isConfigured {
-                try? await SupabaseService.shared.upsertProgressRules([updated])
+                do {
+                    try await SupabaseService.shared.upsertProgressRules([updated])
+                } catch {
+                    AppLogger.warning("Supabase progress rule archive upload deferred for \(id): \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -115,11 +138,16 @@ extension TradeDataStore {
     public func unarchiveProgressRule(id: String) {
         guard let idx = progressRules.firstIndex(where: { $0.id == id }) else { return }
         progressRules[idx].archivedAt = nil
+        progressRules[idx].updatedAt = JournalIds.nowIso()
         let updated = progressRules[idx]
         saveToDisk(immediate: true)
         Task {
             if SupabaseService.shared.isConfigured {
-                try? await SupabaseService.shared.upsertProgressRules([updated])
+                do {
+                    try await SupabaseService.shared.upsertProgressRules([updated])
+                } catch {
+                    AppLogger.warning("Supabase progress rule restore upload deferred for \(id): \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -138,9 +166,10 @@ extension TradeDataStore {
         let checkToSync: ProgressCheck
         if let idx = progressChecks.firstIndex(where: { ($0.ruleId == ruleId && $0.date == date) || $0.id == checkId }) {
             progressChecks[idx].done.toggle()
+            progressChecks[idx].updatedAt = JournalIds.nowIso()
             checkToSync = progressChecks[idx]
         } else {
-            let newCheck = ProgressCheck(id: checkId, ruleId: ruleId, date: date, done: true)
+            let newCheck = ProgressCheck(id: checkId, ruleId: ruleId, date: date, done: true, updatedAt: JournalIds.nowIso())
             progressChecks.append(newCheck)
             checkToSync = newCheck
         }
@@ -185,6 +214,7 @@ extension TradeDataStore {
             for i in 0..<trades.count {
                 if trades[i].playbookId == nil || trades[i].playbookId?.isEmpty == true {
                     trades[i].playbookId = targetId
+                    trades[i].updatedAt = Date()
                     modifiedTrades.append(trades[i])
                 }
             }
@@ -193,13 +223,12 @@ extension TradeDataStore {
             }
         }
         saveToDisk(immediate: true)
-        let tradesToUpload = modifiedTrades
+        if !modifiedTrades.isEmpty {
+            SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
+        }
         Task {
             do {
                 try await SupabaseService.shared.upsertPlaybooks(playbooks)
-                if SupabaseService.shared.isConfigured && !tradesToUpload.isEmpty {
-                    try await SupabaseService.shared.upsertTrades(tradesToUpload)
-                }
             } catch {
                 AppLogger.warning("Supabase setDefaultPlaybook notice: \(error.localizedDescription)")
             }
@@ -221,9 +250,10 @@ extension TradeDataStore {
         }
         deletedPlaybookIds.remove(pb.id)
         saveToDisk(immediate: true)
+        let payload = pb.isDefault ? playbooks : [pb]
         Task {
             do {
-                try await SupabaseService.shared.upsertPlaybooks([pb])
+                try await SupabaseService.shared.upsertPlaybooks(payload)
                 AppLogger.info("Successfully saved playbook '\(pb.title)' to Supabase")
             } catch {
                 AppLogger.warning("Supabase savePlaybook notice: \(error.localizedDescription)")
@@ -237,11 +267,13 @@ extension TradeDataStore {
         playbooks[idx].title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         playbooks[idx].description = description.trimmingCharacters(in: .whitespacesAndNewlines)
         playbooks[idx].rules = rules
+        var defaultChanged = false
         if let def = isDefault {
             playbooks[idx].isDefault = def
             if def {
                 for i in 0..<playbooks.count where playbooks[i].id != id {
                     playbooks[i].isDefault = false
+                    defaultChanged = true
                 }
             }
         }
@@ -249,9 +281,10 @@ extension TradeDataStore {
         deletedPlaybookIds.remove(id)
         saveToDisk(immediate: true)
         let updated = playbooks[idx]
+        let payload = defaultChanged ? playbooks : [updated]
         Task {
             do {
-                try await SupabaseService.shared.upsertPlaybooks([updated])
+                try await SupabaseService.shared.upsertPlaybooks(payload)
                 AppLogger.info("Successfully updated playbook '\(updated.title)' in Supabase")
             } catch {
                 AppLogger.warning("Supabase updatePlaybook notice: \(error.localizedDescription)")
@@ -262,16 +295,27 @@ extension TradeDataStore {
     public func deletePlaybook(id: String) {
         playbooks.removeAll { $0.id == id }
         playbookAssessments.removeAll { $0.playbookId == id }
+        var tradesChanged = false
         for i in 0..<trades.count {
             if trades[i].playbookId == id {
                 trades[i].playbookId = nil
+                trades[i].updatedAt = Date()
+                tradesChanged = true
             }
+        }
+        if tradesChanged {
+            invalidatePerformanceCaches()
         }
         deletedPlaybookIds.insert(id)
         saveToDisk(immediate: true)
+        if tradesChanged {
+            SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
+        }
         Task {
             do {
                 try await SupabaseService.shared.deletePlaybook(id: id)
+                deletedPlaybookIds.remove(id)
+                saveToDisk()
                 AppLogger.info("Successfully deleted playbook '\(id)' from Supabase")
             } catch {
                 AppLogger.warning("Supabase deletePlaybook notice: \(error.localizedDescription)")

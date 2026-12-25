@@ -32,6 +32,7 @@ extension TradeDataStore {
             propAudits.append(audit)
         }
         saveToDisk()
+        SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
     }
     
     public func archivePropAccount(id: String, archived: Bool, reason: String = "User archive") {
@@ -51,6 +52,7 @@ extension TradeDataStore {
         )
         propAudits.append(audit)
         saveToDisk()
+        SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
     }
     
     public func savePropEntry(item: PropEntryItem, reason: String = "User update") {
@@ -81,25 +83,52 @@ extension TradeDataStore {
             propAudits.append(audit)
         }
         saveToDisk()
+        SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
     }
     
     public func deletePropAccount(id: String) {
-        let entryIds = Set(propEntries.filter { $0.accountId == id }.map { $0.id })
-        propAccounts.removeAll { $0.id == id }
-        propEntries.removeAll { $0.accountId == id }
+        let entryIds = Set(propEntries.filter { entry in
+            entry.accountId.map { $0 == id || $0.isEquivalentAccountId(to: id) } ?? false
+        }.map { $0.id })
+        propAccounts.removeAll { $0.id == id || $0.id.isEquivalentAccountId(to: id) }
+        propEntries.removeAll { entryIds.contains($0.id) }
         propReceipts.removeAll { entryIds.contains($0.payoutId) }
+        pendingDeletedPropAccountIds.insert(id)
+        pendingDeletedPropEntryIds.formUnion(entryIds)
         saveToDisk(immediate: true)
         Task {
-            try? await SupabaseService.shared.deletePropAccount(id: id)
+            for entryId in entryIds {
+                do {
+                    try await SupabaseService.shared.deletePropEntry(id: entryId)
+                    pendingDeletedPropEntryIds.remove(entryId)
+                } catch {
+                    AppLogger.warning("Remote prop entry deletion deferred for \(entryId): \(error.localizedDescription)")
+                }
+            }
+            do {
+                try await SupabaseService.shared.deletePropAccount(id: id)
+                pendingDeletedPropAccountIds.remove(id)
+                saveToDisk()
+            } catch {
+                AppLogger.warning("Remote prop account deletion deferred for \(id): \(error.localizedDescription)")
+            }
+            saveToDisk()
         }
     }
 
     public func deletePropEntry(id: String) {
         propEntries.removeAll { $0.id == id }
         propReceipts.removeAll { $0.payoutId == id }
+        pendingDeletedPropEntryIds.insert(id)
         saveToDisk(immediate: true)
         Task {
-            try? await SupabaseService.shared.deletePropEntry(id: id)
+            do {
+                try await SupabaseService.shared.deletePropEntry(id: id)
+                pendingDeletedPropEntryIds.remove(id)
+                saveToDisk()
+            } catch {
+                AppLogger.warning("Remote prop entry deletion deferred for \(id): \(error.localizedDescription)")
+            }
         }
     }
 
@@ -128,6 +157,7 @@ extension TradeDataStore {
         )
         propAudits.append(audit)
         saveToDisk()
+        SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
     }
     
     public func addPropReceipt(item: PropReceiptItem, reason: String = "User receipt") throws {
@@ -142,12 +172,16 @@ extension TradeDataStore {
             throw PropFirmError.validation("Enter a positive receipt amount.")
         }
         
-        propReceipts.append(item)
-        
-        let allReceiptsForPayout = propReceipts.filter { $0.payoutId == item.payoutId && !$0.voided }
-        let totalNetReceived = allReceiptsForPayout.reduce(0) { sum, r in
+        let existingReceiptsForPayout = propReceipts.filter { $0.payoutId == item.payoutId && !$0.voided }
+        let existingNet = existingReceiptsForPayout.reduce(Int64(0)) { sum, r in
             sum + (r.kind == "reversal" ? -r.amountMinor : r.amountMinor)
         }
+        let signedNew = item.kind == "reversal" ? -item.amountMinor : item.amountMinor
+        let totalNetReceived = existingNet + signedNew
+        if totalNetReceived < 0 {
+            throw PropFirmError.validation("A reversal cannot exceed the money received for this payout.")
+        }
+        propReceipts.append(item)
         var updatedPayout = payout
         updatedPayout.revision = payout.revision + 1
         updatedPayout.updatedAt = JournalIds.nowIso()
@@ -165,6 +199,7 @@ extension TradeDataStore {
         )
         propAudits.append(audit)
         saveToDisk()
+        SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
     }
     
     public func voidPropReceipt(id: String, payoutId: String, voided: Bool, reason: String = "User void receipt") throws {
@@ -202,6 +237,7 @@ extension TradeDataStore {
         )
         propAudits.append(audit)
         saveToDisk()
+        SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
     }
     
     public func importPropCsvData(csvText: String, preview: Bool = false) throws -> PropCsvImportResult {
@@ -218,6 +254,7 @@ extension TradeDataStore {
             self.propReceipts = newReceipts
             self.propAudits = newAudits
             saveToDisk(immediate: true)
+            SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
         }
         return res
     }

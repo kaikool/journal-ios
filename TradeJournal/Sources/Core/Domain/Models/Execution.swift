@@ -64,6 +64,15 @@ public struct Execution: Identifiable, Codable, Equatable, Hashable, Sendable {
             )
         }
     }
+
+    /// Account-scoped dedup key: identical fills on different accounts must never collapse into one.
+    public var dedupKey: String {
+        Execution.dedupKey(accountId: accountId, contentHash: contentHash)
+    }
+
+    public static func dedupKey(accountId: String, contentHash: String) -> String {
+        "\(accountId.normalizedAccountIdentity)|\(contentHash)"
+    }
 }
 
 public enum ExecutionSide: String, Codable, Equatable {
@@ -146,6 +155,9 @@ public struct Trade: Identifiable, Codable, Equatable, Hashable {
     public var mfe: Decimal?
     public var maePoints: Decimal?
     public var mfePoints: Decimal?
+
+    /// Last local mutation timestamp used for cloud conflict resolution.
+    public var updatedAt: Date?
     
     public init(
         key: String,
@@ -180,7 +192,8 @@ public struct Trade: Identifiable, Codable, Equatable, Hashable {
         mae: Decimal? = nil,
         mfe: Decimal? = nil,
         maePoints: Decimal? = nil,
-        mfePoints: Decimal? = nil
+        mfePoints: Decimal? = nil,
+        updatedAt: Date? = nil
     ) {
         self.key = key
         self.accountId = accountId
@@ -215,6 +228,7 @@ public struct Trade: Identifiable, Codable, Equatable, Hashable {
         self.mfe = mfe
         self.maePoints = maePoints
         self.mfePoints = mfePoints
+        self.updatedAt = updatedAt
     }
     
     public var annotations: TradeAnnotations? {
@@ -228,6 +242,24 @@ public struct Trade: Identifiable, Codable, Equatable, Hashable {
             profitTarget: profitTarget,
             reviewedAt: reviewedAt
         )
+    }
+
+    /// EA-owned canonical MT5 position row (`mt5_<accountId>_<positionId>`).
+    public var isMT5Canonical: Bool {
+        key.hasPrefix("mt5_")
+    }
+
+    /// True when this row references an MT5 EA deal fill (`mt5-<dealTicket>`).
+    public var usesMT5Fills: Bool {
+        executionIds.contains { $0.hasPrefix("mt5-") }
+    }
+
+    /// Reconstructed rows built from MT5 deals are never authoritative; only the EA's canonical
+    /// position key is allowed. Manual/import rows have their own execution IDs and are preserved.
+    public func isReconstructedMT5Ghost(onMT5BackedAccount isMT5Backed: Bool) -> Bool {
+        guard !isMT5Canonical else { return false }
+        if usesMT5Fills { return true }
+        return isMT5Backed && executionIds.isEmpty && key.hasPrefix("\(accountId)|")
     }
     
     /// Signed swap amount (negative = cost, positive = credit). `0` when the broker reports no swap.

@@ -139,6 +139,7 @@ public struct SupabaseTradeRecord: Codable {
     public let mfe: Decimal?
     public let maePoints: Decimal?
     public let mfePoints: Decimal?
+    public let updatedAt: String?
     
     private enum CodingKeys: String, CodingKey {
         case key, symbol, direction, status, quantity, fees, notes, rating, mae, mfe
@@ -164,6 +165,7 @@ public struct SupabaseTradeRecord: Codable {
         case reviewedAt = "reviewed_at"
         case maePoints = "mae_points"
         case mfePoints = "mfe_points"
+        case updatedAt = "updated_at"
     }
     
     public init(trade: Trade) {
@@ -201,6 +203,7 @@ public struct SupabaseTradeRecord: Codable {
         self.mfe = trade.mfe
         self.maePoints = trade.maePoints
         self.mfePoints = trade.mfePoints
+        self.updatedAt = trade.updatedAt.map { Formatters.iso8601String(from: $0) }
     }
     
     /// Monetary values are encoded as exact decimal strings so that Postgres stores them in `numeric`
@@ -239,6 +242,7 @@ public struct SupabaseTradeRecord: Codable {
         try c.encode(mfe.map { supabaseDecimalString($0) }, forKey: .mfe)
         try c.encode(maePoints.map { supabaseDecimalString($0) }, forKey: .maePoints)
         try c.encode(mfePoints.map { supabaseDecimalString($0) }, forKey: .mfePoints)
+        try c.encode(updatedAt, forKey: .updatedAt)
     }
     
     public init(from decoder: Decoder) throws {
@@ -307,6 +311,7 @@ public struct SupabaseTradeRecord: Codable {
         self.mfe = c.decodeDecimal(forKeys: ["mfe"])
         self.maePoints = c.decodeDecimal(forKeys: ["mae_points", "maePoints"])
         self.mfePoints = c.decodeDecimal(forKeys: ["mfe_points", "mfePoints"])
+        self.updatedAt = c.decodeString(forKeys: ["updated_at", "updatedAt"])
     }
     
     public func toTrade() -> Trade {
@@ -351,7 +356,8 @@ public struct SupabaseTradeRecord: Codable {
             mae: mae,
             mfe: mfe,
             maePoints: maePoints,
-            mfePoints: mfePoints
+            mfePoints: mfePoints,
+            updatedAt: FlexibleDateParser.parse(updatedAt)
         )
     }
 }

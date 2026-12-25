@@ -3,13 +3,18 @@ import Foundation
 /// Robust RFC 4180 compliant CSV parser supporting quoted strings and delimiter splitting
 public enum CSVParser {
     
-    public static func parse(_ text: String, delimiter: Character = ",") -> [[String]] {
+    public static func parse(_ text: String, delimiter: Character? = nil) -> [[String]] {
+        var cleanedText = text
+        if cleanedText.hasPrefix("\u{FEFF}") {
+            cleanedText.removeFirst()
+        }
+        let effectiveDelimiter = delimiter ?? detectDelimiter(in: cleanedText)
         var rows: [[String]] = []
         var currentRow: [String] = []
         var currentField = ""
         var insideQuotes = false
         
-        let chars = Array(text)
+        let chars = Array(cleanedText)
         var i = 0
         let count = chars.count
         
@@ -24,7 +29,7 @@ public enum CSVParser {
                 } else {
                     insideQuotes.toggle()
                 }
-            } else if char == delimiter && !insideQuotes {
+            } else if char == effectiveDelimiter && !insideQuotes {
                 currentRow.append(currentField.trimmingCharacters(in: .whitespaces))
                 currentField = ""
             } else if (char == "\r" || char == "\n") && !insideQuotes {
@@ -54,5 +59,33 @@ public enum CSVParser {
         }
         
         return rows
+    }
+
+    /// Detects the delimiter from the first non-empty line (comma, semicolon, tab or pipe).
+    public static func detectDelimiter(in text: String) -> Character {
+        let candidates: [Character] = [",", ";", "\t", "|"]
+        var counts: [Character: Int] = [:]
+        var insideQuotes = false
+        var sawContent = false
+
+        for char in text {
+            if char == "\"" {
+                insideQuotes.toggle()
+                continue
+            }
+            if insideQuotes { continue }
+            if char == "\n" || char == "\r" {
+                if sawContent { break }
+                continue
+            }
+            if !char.isWhitespace { sawContent = true }
+            if candidates.contains(char) {
+                counts[char, default: 0] += 1
+            }
+        }
+
+        return candidates.max { (counts[$0] ?? 0) < (counts[$1] ?? 0) }.flatMap {
+            (counts[$0] ?? 0) > 0 ? $0 : nil
+        } ?? ","
     }
 }

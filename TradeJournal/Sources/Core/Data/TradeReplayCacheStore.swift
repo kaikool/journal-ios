@@ -18,8 +18,16 @@ public final class TradeReplayCacheStore: @unchecked Sendable {
         try? fileManager.createDirectory(at: cacheDirectoryUrl, withIntermediateDirectories: true)
     }
     
+    private func safeSegment(_ value: String) -> String {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.")
+        if !value.isEmpty && value.unicodeScalars.allSatisfy({ allowed.contains($0) }) && !value.contains("..") {
+            return value
+        }
+        return "h_" + JournalIds.sha256(value)
+    }
+
     private func cacheKey(tradeId: String, resolution: String) -> String {
-        "\(tradeId)_\(resolution)"
+        "\(safeSegment(tradeId))_\(safeSegment(resolution))"
     }
     
     public func getBars(for tradeId: String, resolution: String) -> [MarketBar]? {
@@ -74,7 +82,7 @@ public final class TradeReplayCacheStore: @unchecked Sendable {
         
         lock.lock()
         defer { lock.unlock() }
-        let legacyFileUrl = cacheDirectoryUrl.appendingPathComponent("\(tradeId).json")
+        let legacyFileUrl = cacheDirectoryUrl.appendingPathComponent("\(safeSegment(tradeId)).json")
         if fileManager.fileExists(atPath: legacyFileUrl.path),
            let data = try? Data(contentsOf: legacyFileUrl),
            let decoded = try? JSONDecoder().decode([MarketBar].self, from: data),
@@ -95,5 +103,23 @@ public final class TradeReplayCacheStore: @unchecked Sendable {
         lock.unlock()
         try? fileManager.removeItem(at: cacheDirectoryUrl)
         try? fileManager.createDirectory(at: cacheDirectoryUrl, withIntermediateDirectories: true)
+    }
+
+    public func invalidateTrade(tradeId: String) {
+        let resolutions = ["5m", "1m", "3m", "15m", "30m", "1h", "4h", "1d", "1w"]
+        lock.lock()
+        var keys: [String] = []
+        for res in resolutions {
+            let key = cacheKey(tradeId: tradeId, resolution: res)
+            keys.append(key)
+            memoryCache.removeValue(forKey: key)
+        }
+        lock.unlock()
+        for key in keys {
+            let fileUrl = cacheDirectoryUrl.appendingPathComponent("\(key).json")
+            try? fileManager.removeItem(at: fileUrl)
+        }
+        let legacyUrl = cacheDirectoryUrl.appendingPathComponent("\(safeSegment(tradeId)).json")
+        try? fileManager.removeItem(at: legacyUrl)
     }
 }

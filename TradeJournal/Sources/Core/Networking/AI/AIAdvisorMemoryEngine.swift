@@ -10,12 +10,81 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
     private var memories: [AIMemoryRecord] = []
     private var commitments: [AdvisorCommitmentRecord] = []
     private var lessons: [TraderAILesson] = []
+    private var deletedMemoryIds: Set<String> = []
     private let lock = NSLock()
     
     private let persistenceUrl: URL? = JSONDiskStore.appSupportFileURL(filename: "ai_advisor_memory.json")
+    private static let deletedMemoryDefaultsKey = "ai_advisor_deleted_memory_ids_v1"
     
     private init() {
+        if let stored = UserDefaults.standard.stringArray(forKey: Self.deletedMemoryDefaultsKey) {
+            deletedMemoryIds = Set(stored)
+        }
         loadFromDisk()
+    }
+    
+    // MARK: - Tombstones & Eviction Helpers
+    private func markDeletedLocked(_ ids: [String]) {
+        var changed = false
+        for id in ids where !id.isEmpty {
+            if deletedMemoryIds.insert(id).inserted {
+                changed = true
+            }
+        }
+        if changed {
+            persistTombstonesLocked()
+        }
+    }
+    
+    private func clearDeletedLocked(_ id: String) {
+        if deletedMemoryIds.remove(id) != nil {
+            persistTombstonesLocked()
+        }
+    }
+    
+    private func persistTombstonesLocked() {
+        UserDefaults.standard.set(Array(deletedMemoryIds), forKey: Self.deletedMemoryDefaultsKey)
+    }
+    
+    /// Evicts the oldest memories beyond the 300-record cap. Evicted ids are tombstoned so
+    /// remote sync cannot resurrect them, and returned so callers can purge them remotely.
+    private func enforceMemoryCapLocked() -> [String] {
+        guard memories.count > 300 else { return [] }
+        memories.sort { $0.createdAt < $1.createdAt }
+        let overflow = memories.prefix(memories.count - 300)
+        let evictedIds = overflow.map { $0.id }
+        memories.removeFirst(memories.count - 300)
+        let evictedSet = Set(evictedIds)
+        commitments.removeAll(where: { evictedSet.contains($0.id) })
+        lessons.removeAll(where: { evictedSet.contains($0.id) })
+        markDeletedLocked(evictedIds)
+        return evictedIds
+    }
+    
+    /// Evicts the oldest legacy lessons beyond the 100-record cap, mirroring the removal
+    /// in the unified memories list and tombstoning the ids to prevent resurrection.
+    private func enforceLessonCapLocked() -> [String] {
+        guard lessons.count > 100 else { return [] }
+        let overflow = lessons.prefix(lessons.count - 100)
+        let evictedIds = overflow.map { $0.id }
+        lessons.removeFirst(lessons.count - 100)
+        let evictedSet = Set(evictedIds)
+        memories.removeAll(where: { evictedSet.contains($0.id) })
+        markDeletedLocked(evictedIds)
+        return evictedIds
+    }
+    
+    /// Evicts the oldest legacy commitments beyond the 100-record cap, mirroring the
+    /// removal in the unified memories list and tombstoning the ids to prevent resurrection.
+    private func enforceCommitmentCapLocked() -> [String] {
+        guard commitments.count > 100 else { return [] }
+        let overflow = commitments.prefix(commitments.count - 100)
+        let evictedIds = overflow.map { $0.id }
+        commitments.removeFirst(commitments.count - 100)
+        let evictedSet = Set(evictedIds)
+        memories.removeAll(where: { evictedSet.contains($0.id) })
+        markDeletedLocked(evictedIds)
+        return evictedIds
     }
     
     // MARK: - 1. Unified AI Long-Term Memory Management (Module A)
@@ -37,6 +106,7 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             saveToDisk()
         }
         
+        clearDeletedLocked(record.id)
         var supersededIds: [String] = []
         if record.category == .decision {
             let targetSym = record.symbol?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -54,34 +124,36 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             if !supersededIds.isEmpty {
                 memories.removeAll(where: { supersededIds.contains($0.id) })
                 commitments.removeAll(where: { supersededIds.contains($0.id) })
+                markDeletedLocked(supersededIds)
             }
         }
         
         memories.removeAll(where: { $0.id == record.id })
         memories.append(record)
         
+        var remoteDeletedIds = supersededIds
+        
         // Sync to backward-compatible lists if applicable
         if record.category == .decision, let commitment = record.toAdvisorCommitmentRecord() {
             commitments.removeAll(where: { $0.id == commitment.id })
             commitments.append(commitment)
-            if commitments.count > 100 { commitments.removeFirst(commitments.count - 100) }
+            remoteDeletedIds.append(contentsOf: enforceCommitmentCapLocked())
         } else if record.category == .failure {
             let lesson = record.toTraderAILesson()
             lessons.removeAll(where: { $0.id == lesson.id })
             lessons.append(lesson)
-            if lessons.count > 100 { lessons.removeFirst(lessons.count - 100) }
+            remoteDeletedIds.append(contentsOf: enforceLessonCapLocked())
         }
         
-        // Cap overall memory count to prevent unbounded local file growth (keep 300 newest)
-        if memories.count > 300 {
-            memories.sort { $0.createdAt < $1.createdAt }
-            memories.removeFirst(memories.count - 300)
-        }
+        // Cap overall memory count to prevent unbounded local file growth (keep 300 newest).
+        // Evicted records are tombstoned so remote sync cannot resurrect them.
+        remoteDeletedIds.append(contentsOf: enforceMemoryCapLocked())
+        remoteDeletedIds = Array(Set(remoteDeletedIds))
         
-        // Instant async cloud sync (upsert new record & purge superseded decision records)
+        // Instant async cloud sync (upsert new record & purge superseded/evicted records)
         Task.detached(priority: .utility) {
             try? await SupabaseService.shared.upsertAIMemories([record])
-            for oldId in supersededIds {
+            for oldId in remoteDeletedIds {
                 try? await SupabaseService.shared.deleteAIMemory(id: oldId)
             }
         }
@@ -133,15 +205,22 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             lock.unlock()
             saveToDisk()
         }
+        clearDeletedLocked(newRecord.id)
+        var recordsToUpload: [AIMemoryRecord] = [newRecord]
         if let idx = memories.firstIndex(where: { $0.id == oldId }) {
             var old = memories[idx]
             old.status = .deprecated
             old.supersededBy = newRecord.id
             old.updatedAt = Date()
             memories[idx] = old
+            recordsToUpload.append(old)
         }
         memories.removeAll(where: { $0.id == newRecord.id })
         memories.append(newRecord)
+
+        Task.detached(priority: .utility) {
+            try? await SupabaseService.shared.upsertAIMemories(recordsToUpload)
+        }
     }
     
     /// Updates memory status (e.g. .verified or .refuted)
@@ -151,11 +230,18 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             lock.unlock()
             saveToDisk()
         }
+        var updatedRecord: AIMemoryRecord?
         if let idx = memories.firstIndex(where: { $0.id == id }) {
             var updated = memories[idx]
             updated.status = status
             updated.updatedAt = Date()
             memories[idx] = updated
+            updatedRecord = updated
+        }
+        if let updatedRecord {
+            Task.detached(priority: .utility) {
+                try? await SupabaseService.shared.upsertAIMemories([updatedRecord])
+            }
         }
     }
     
@@ -169,6 +255,7 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
         memories.removeAll(where: { $0.id == id })
         commitments.removeAll(where: { $0.id == id })
         lessons.removeAll(where: { $0.id == id })
+        markDeletedLocked([id])
         
         Task.detached(priority: .utility) {
             try? await SupabaseService.shared.deleteAIMemory(id: id)
@@ -185,9 +272,25 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             let remoteMemories = try await SupabaseService.shared.fetchAIMemories()
             var modified = false
             var memoriesToUpload: [AIMemoryRecord] = []
+            var remoteTombstonedIds: [String] = []
             
             lock.lock()
+            // Drop any tombstoned records that may still linger in local lists.
+            let localTombstonedIds = memories.filter { deletedMemoryIds.contains($0.id) }.map { $0.id }
+            if !localTombstonedIds.isEmpty {
+                let tombstoned = Set(localTombstonedIds)
+                memories.removeAll(where: { tombstoned.contains($0.id) })
+                commitments.removeAll(where: { tombstoned.contains($0.id) })
+                lessons.removeAll(where: { tombstoned.contains($0.id) })
+                modified = true
+            }
+            
             for remote in remoteMemories {
+                // Never resurrect memories that were deleted locally or evicted by caps.
+                if deletedMemoryIds.contains(remote.id) {
+                    remoteTombstonedIds.append(remote.id)
+                    continue
+                }
                 if let idx = memories.firstIndex(where: { $0.id == remote.id }) {
                     // Conflict resolution: latest updatedAt wins
                     if remote.updatedAt > memories[idx].updatedAt {
@@ -202,13 +305,13 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             
             // Reconcile backward-compatible commitments & lessons and prune duplicate decisions
             if modified {
-                pruneDuplicateDecisions()
+                pruneDuplicateDecisionsLocked()
                 commitments = memories.compactMap { $0.toAdvisorCommitmentRecord() }
                 lessons = memories.filter { $0.category == .failure }.map { $0.toTraderAILesson() }
             }
             
             // Find local memories that need uploading to Supabase
-            for local in memories {
+            for local in memories where !deletedMemoryIds.contains(local.id) {
                 if !remoteMemories.contains(where: { $0.id == local.id && $0.updatedAt >= local.updatedAt }) {
                     memoriesToUpload.append(local)
                 }
@@ -221,6 +324,9 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             
             if !memoriesToUpload.isEmpty {
                 try? await SupabaseService.shared.upsertAIMemories(memoriesToUpload)
+            }
+            for oldId in remoteTombstonedIds {
+                try? await SupabaseService.shared.deleteAIMemory(id: oldId)
             }
         } catch {
             AppLogger.warning("AIAdvisorMemoryEngine sync notice: \(error.localizedDescription)")
@@ -314,6 +420,7 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             lock.unlock()
             saveToDisk()
         }
+        clearDeletedLocked(record.id)
         let targetSym = record.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
             .replacingOccurrences(of: "/", with: "")
             .replacingOccurrences(of: "_", with: "")
@@ -326,28 +433,35 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             return cSym == targetSym
         }.map { $0.id }
         
+        markDeletedLocked(supersededCommitmentIds)
         commitments.removeAll(where: { supersededCommitmentIds.contains($0.id) || $0.id == record.id })
         commitments.append(record)
-        if commitments.count > 100 {
-            commitments.removeFirst(commitments.count - 100)
-        }
         
         // Also synchronize to unified memories list and prune older decision memories
         let memory = AIMemoryRecord.from(commitment: record)
         memories.removeAll(where: { supersededCommitmentIds.contains($0.id) || $0.id == memory.id })
         memories.append(memory)
+        let evictedIds = enforceCommitmentCapLocked()
         
-        if !supersededCommitmentIds.isEmpty {
-            Task.detached(priority: .utility) {
-                for oldId in supersededCommitmentIds {
-                    try? await SupabaseService.shared.deleteAIMemory(id: oldId)
-                }
+        let uploadedMemory = memory
+        let supersededIds = supersededCommitmentIds + evictedIds
+        Task.detached(priority: .utility) {
+            try? await SupabaseService.shared.upsertAIMemories([uploadedMemory])
+            for oldId in supersededIds {
+                try? await SupabaseService.shared.deleteAIMemory(id: oldId)
             }
         }
     }
     
     /// Ensures that only ONE latest Decision & Commitment (.decision) is retained per unique symbol.
     public func pruneDuplicateDecisions() {
+        lock.lock()
+        pruneDuplicateDecisionsLocked()
+        lock.unlock()
+        saveToDisk()
+    }
+
+    private func pruneDuplicateDecisionsLocked() {
         var seenDecisionSymbols = Set<String>()
         var deduplicated: [AIMemoryRecord] = []
         var supersededIds: [String] = []
@@ -371,6 +485,8 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
         self.memories = deduplicated
         if !supersededIds.isEmpty {
             self.commitments.removeAll(where: { supersededIds.contains($0.id) })
+            self.lessons.removeAll(where: { supersededIds.contains($0.id) })
+            markDeletedLocked(supersededIds)
             Task.detached(priority: .utility) {
                 for oldId in supersededIds {
                     try? await SupabaseService.shared.deleteAIMemory(id: oldId)
@@ -427,8 +543,12 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             
             // Also update in unified memories
             if let mIdx = memories.firstIndex(where: { $0.id == commitmentId }) {
-                let updatedMem = AIMemoryRecord.from(commitment: updated)
+                var updatedMem = AIMemoryRecord.from(commitment: updated)
+                updatedMem.updatedAt = Date()
                 memories[mIdx] = updatedMem
+                Task.detached(priority: .utility) {
+                    try? await SupabaseService.shared.upsertAIMemories([updatedMem])
+                }
             }
         }
     }
@@ -502,16 +622,23 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             lock.unlock()
             saveToDisk()
         }
+        clearDeletedLocked(lesson.id)
         lessons.removeAll(where: { $0.id == lesson.id })
         lessons.append(lesson)
-        if lessons.count > 100 {
-            lessons.removeFirst(lessons.count - 100)
-        }
+        var remoteDeletedIds = enforceLessonCapLocked()
         
         // Also synchronize to unified memories list
         let memory = AIMemoryRecord.from(lesson: lesson)
         memories.removeAll(where: { $0.id == memory.id })
         memories.append(memory)
+        remoteDeletedIds.append(contentsOf: enforceMemoryCapLocked())
+        remoteDeletedIds = Array(Set(remoteDeletedIds))
+        Task.detached(priority: .utility) {
+            try? await SupabaseService.shared.upsertAIMemories([memory])
+            for oldId in remoteDeletedIds {
+                try? await SupabaseService.shared.deleteAIMemory(id: oldId)
+            }
+        }
     }
     
     public func getRelevantLessons(for symbol: String?, limit: Int = 3) -> [TraderAILesson] {
@@ -542,6 +669,7 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
     public func saveLessonEvaluation(_ evaluation: TradeLessonEvaluation) {
         lock.lock()
         let mem = AIMemoryRecord.from(evaluation: evaluation)
+        clearDeletedLocked(mem.id)
         memories.removeAll(where: { $0.id == mem.id })
         memories.append(mem)
         
@@ -549,6 +677,8 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
         let legacyLesson = mem.toTraderAILesson()
         lessons.removeAll(where: { $0.id == legacyLesson.id })
         lessons.append(legacyLesson)
+        _ = enforceLessonCapLocked()
+        _ = enforceMemoryCapLocked()
         lock.unlock()
         
         saveToDisk()
@@ -626,16 +756,18 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
     }
     
     private func saveToDisk() {
+        lock.lock()
         let payload = PersistedMemoryV2(memories: memories, commitments: commitments, lessons: lessons)
         JSONDiskStore.save(payload, to: persistenceUrl)
+        lock.unlock()
     }
     
     private func loadFromDisk() {
         // 1. Attempt V2 Decode
         if let decodedV2 = JSONDiskStore.load(PersistedMemoryV2.self, from: persistenceUrl) {
-            self.memories = decodedV2.memories ?? []
-            self.commitments = decodedV2.commitments ?? []
-            self.lessons = decodedV2.lessons ?? []
+            self.memories = (decodedV2.memories ?? []).filter { !deletedMemoryIds.contains($0.id) }
+            self.commitments = (decodedV2.commitments ?? []).filter { !deletedMemoryIds.contains($0.id) }
+            self.lessons = (decodedV2.lessons ?? []).filter { !deletedMemoryIds.contains($0.id) }
             
             // If memories is empty but legacy lists exist, migrate them to memories
             if self.memories.isEmpty {
@@ -646,15 +778,15 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
                     self.memories.append(AIMemoryRecord.from(lesson: l))
                 }
             }
-            pruneDuplicateDecisions()
+            pruneDuplicateDecisionsLocked()
             saveToDisk()
             return
         }
         
         // 2. Fallback to Legacy Decode
         if let decodedLegacy = JSONDiskStore.load(PersistedMemoryLegacy.self, from: persistenceUrl) {
-            self.commitments = decodedLegacy.commitments
-            self.lessons = decodedLegacy.lessons
+            self.commitments = decodedLegacy.commitments.filter { !deletedMemoryIds.contains($0.id) }
+            self.lessons = decodedLegacy.lessons.filter { !deletedMemoryIds.contains($0.id) }
             self.memories = []
             for c in self.commitments {
                 self.memories.append(AIMemoryRecord.from(commitment: c))

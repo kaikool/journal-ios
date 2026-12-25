@@ -64,7 +64,7 @@ public struct CreateAccountSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save", isEnabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-                        let bal = Decimal(string: initialBalanceText) ?? 0
+                        let bal = Formatters.parseDecimal(initialBalanceText) ?? 0
                         dataStore.addAccount(
                             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                             broker: broker,
@@ -140,7 +140,7 @@ public struct EditAccountSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save", isEnabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
-                        let bal = Decimal(string: initialBalanceText) ?? account.initialBalance
+                        let bal = Formatters.parseDecimal(initialBalanceText) ?? account.initialBalance
                         dataStore.updateAccount(
                             id: account.id,
                             name: name.trimmingCharacters(in: .whitespacesAndNewlines),

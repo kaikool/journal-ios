@@ -323,12 +323,15 @@ public struct TradesListView: View {
                         } label: {
                             Label(isTradeOpen ? "Live Position Coach" : "Post-Trade AI Audit", systemImage: isTradeOpen ? "bolt.fill" : "sparkles")
                         }
-                        Button(role: .destructive) {
-                            withAnimation(AppAnimations.springStandard) {
-                                dataStore.deleteTrade(key: trade.key)
+                        if !dataStore.isSyncedTrade(trade) {
+                            Button(role: .destructive) {
+                                guard !dataStore.isSyncedTrade(trade) else { return }
+                                withAnimation(AppAnimations.springStandard) {
+                                    dataStore.deleteTrade(key: trade.key)
+                                }
+                            } label: {
+                                Label("Delete Trade", systemImage: "trash")
                             }
-                        } label: {
-                            Label("Delete Trade", systemImage: "trash")
                         }
                     }
                 }

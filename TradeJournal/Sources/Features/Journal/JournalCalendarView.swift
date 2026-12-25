@@ -191,13 +191,9 @@ public struct JournalCalendarView: View {
                 return [sel.currency.uppercased()]
             }
         }
-        let tradeAccountIds = Set(dataStore.filteredTrades.map(\.accountId))
+        let tradeAccountIds = Set(dataStore.filteredTrades.map { dataStore.resolvedAccountId(for: $0.accountId) })
         let activeCurrencies = dataStore.accounts.filter { acc in
-            tradeAccountIds.contains(acc.id) ||
-            tradeAccountIds.contains(acc.id.cleanAccountId) ||
-            tradeAccountIds.contains(acc.id.the5ersCanonicalId) ||
-            tradeAccountIds.contains(acc.id.ctraderCanonicalId) ||
-            tradeAccountIds.contains(acc.id.exnessCanonicalId)
+            tradeAccountIds.contains(dataStore.resolvedAccountId(for: acc.id))
         }.map { $0.currency.uppercased() }
         
         let unique = Array(Set(activeCurrencies)).sorted()

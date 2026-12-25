@@ -69,18 +69,22 @@ public struct GroupAnalysisResult: Equatable, Sendable {
 /// Ported 1:1 from `packages/core/src/analysis.ts`.
 public enum TradeAnalysisEngine {
     
-    public static func tradeRisk(trade: Trade) -> Decimal? {
+    public static func tradeRisk(trade: Trade, context: CurrencyContext = .default) -> Decimal? {
         guard let stop = trade.stopLoss else { return nil }
         
+        let spec = AssetContractEngine.spec(for: trade.symbol)
         let multiplier: Decimal
         if let explicitMultiplier = trade.contractMultiplier {
             multiplier = explicitMultiplier
         } else {
             let derivatives: Set<String> = ["futures", "option", "cfd", "forex"]
-            let spec = AssetContractEngine.spec(for: trade.symbol)
             if spec.contractSize == 1, let asset = trade.assetClass, derivatives.contains(asset) {
-                // Derivative without a known contract size: risk cannot be expressed in money.
-                return nil
+                // A derivative without an explicit multiplier cannot express risk in money,
+                // except a known-size index CFD whose point value is defined by the spec.
+                let knownIndexCfd = (asset == "cfd" && spec.assetCategory == .index)
+                if !knownIndexCfd {
+                    return nil
+                }
             }
             multiplier = spec.contractSize
         }
@@ -88,11 +92,31 @@ public enum TradeAnalysisEngine {
         guard multiplier > 0 && trade.quantity > 0 else { return nil }
         
         let distance: Decimal = (trade.avgEntry - stop) * (trade.direction == .long ? 1 : -1)
-        return distance > 0 ? (distance * trade.quantity * multiplier) : nil
+        guard distance > 0 else { return nil }
+        let quoteRisk = distance * trade.quantity * multiplier
+        
+        // Convert the quote-currency risk into the reporting currency so R-multiples can be
+        // compared with the reporting-currency net P&L (e.g. USDJPY or GER40 in a USD journal).
+        let reporting = context.reportingCurrency
+        let quote = spec.quoteCurrency
+        if quote == reporting {
+            return quoteRisk
+        }
+        if quote == "USDT" && reporting == "USD" {
+            return quoteRisk
+        }
+        if spec.isForex && spec.baseCurrency == reporting {
+            let price = stop > 0 ? stop : trade.avgEntry
+            return price > 0 ? (quoteRisk / price) : quoteRisk
+        }
+        if let rate = context.rateToReporting(currency: quote) {
+            return quoteRisk * rate
+        }
+        return quoteRisk
     }
     
-    public static func tradeR(trade: Trade) -> Double? {
-        guard let risk = tradeRisk(trade: trade), risk > 0, trade.status != .open else { return nil }
+    public static func tradeR(trade: Trade, context: CurrencyContext = .default) -> Double? {
+        guard let risk = tradeRisk(trade: trade, context: context), risk > 0, trade.status != .open else { return nil }
         return NSDecimalNumber(decimal: trade.netPnl).doubleValue / NSDecimalNumber(decimal: risk).doubleValue
     }
     
@@ -107,34 +131,17 @@ public enum TradeAnalysisEngine {
         return NSDecimalNumber(decimal: reward).doubleValue / NSDecimalNumber(decimal: risk).doubleValue
     }
     
-    private static let isoFractionalFormatter: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f
-    }()
-
-    private static let isoBasicFormatter: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
-
-    private static let clockTimeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        f.locale = Locale(identifier: "en_US_POSIX")
-        return f
-    }()
-
     public static func clockTime(iso: String, timeZone: String) -> String {
-        let date = isoFractionalFormatter.date(from: iso) ?? isoBasicFormatter.date(from: iso) ?? Date()
-        clockTimeFormatter.timeZone = TimeZone(identifier: timeZone) ?? TimeZone(secondsFromGMT: 0) ?? .current
-        return clockTimeFormatter.string(from: date)
+        let date = Formatters.parseISO8601(iso) ?? Date()
+        return clockTime(from: date, timeZone: timeZone)
     }
 
     public static func clockTime(from date: Date, timeZone: String) -> String {
-        clockTimeFormatter.timeZone = TimeZone(identifier: timeZone) ?? TimeZone(secondsFromGMT: 0) ?? .current
-        return clockTimeFormatter.string(from: date)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: timeZone) ?? TimeZone(secondsFromGMT: 0) ?? .current
+        return formatter.string(from: date)
     }
     
     private static func list(_ value: String?) -> [String] {
@@ -169,11 +176,13 @@ public enum TradeAnalysisEngine {
     }
     
     public static func matchesFilters(trade: Trade, filters: AnalysisFilters, timeZone: String = "UTC") -> Bool {
-        let openedIso = isoFractionalFormatter.string(from: trade.openedAt)
-        let closedIso = trade.closedAt.map(isoFractionalFormatter.string)
+        let openedIso = Formatters.iso8601String(from: trade.openedAt, fractionalSeconds: true)
+        let closedIso = trade.closedAt.map { Formatters.iso8601String(from: $0, fractionalSeconds: true) }
         
         if let accounts = filters["accounts"], !accounts.isEmpty {
-            if !list(accounts).contains(trade.accountId) { return false }
+            if !list(accounts).contains(where: { $0 == trade.accountId || TradeDataStore.isSameAccountId($0, trade.accountId) }) {
+                return false
+            }
         }
         
         let from = filters["from"]

@@ -9,6 +9,7 @@ import UIKit
 @MainActor
 public final class WebAuthHelper: NSObject, ASWebAuthenticationPresentationContextProviding {
     public static let shared = WebAuthHelper()
+    private var activeSession: ASWebAuthenticationSession?
     
     private override init() {
         super.init()
@@ -20,7 +21,10 @@ public final class WebAuthHelper: NSObject, ASWebAuthenticationPresentationConte
             let session = ASWebAuthenticationSession(
                 url: url,
                 callbackURLScheme: callbackScheme
-            ) { callbackURL, error in
+            ) { [weak self] callbackURL, error in
+                Task { @MainActor in
+                    self?.activeSession = nil
+                }
                 if let error = error {
                     continuation.resume(throwing: error)
                 } else if let callbackURL = callbackURL {
@@ -32,7 +36,12 @@ public final class WebAuthHelper: NSObject, ASWebAuthenticationPresentationConte
             
             session.presentationContextProvider = self
             session.prefersEphemeralWebBrowserSession = false
-            session.start()
+            self.activeSession = session
+            guard session.start() else {
+                self.activeSession = nil
+                continuation.resume(throwing: URLError(.cannotConnectToHost))
+                return
+            }
         }
     }
     

@@ -80,8 +80,12 @@ public final class SyncManager: ObservableObject {
     @MainActor
     public func cancelSync() {
         self.isCancelledByUser = true
+        backgroundBackupTask?.cancel()
+        backgroundBackupTask = nil
         activeSyncTask?.cancel()
         activeSyncTask = nil
+        TradeDataStore.shared.activeSupabaseSyncTask?.cancel()
+        TradeDataStore.shared.activeSupabaseSyncTask = nil
         self.isSyncing = false
         self.currentProgress = "Synchronization cancelled."
         TradeDataStore.shared.isSyncing = false

@@ -120,14 +120,14 @@ public struct TradingSettingsView: View {
                         Text("Rule #\(index + 1)")
                             .font(AppTypography.captionBold)
                         Spacer()
-                        ModalDeleteButton { feeRules.remove(at: index) }
+                        ModalDeleteButton { feeRules.removeAll { $0.id == rule.id } }
                     }
                     
                     HStack {
                         let accIds = [""] + dataStore.accounts.map { $0.id }
                         AppCompactDropdown(
                             icon: "wallet.pass",
-                            selection: $feeRules[index].accountId,
+                            selection: feeBinding(rule.id, keyPath: \.accountId, fallback: ""),
                             options: accIds,
                             titleFor: { id in
                                 if id.isEmpty { return "All accounts" }
@@ -136,16 +136,16 @@ public struct TradingSettingsView: View {
                             height: 32
                         )
                         
-                        AppTextField("Symbol (e.g. ES)", text: $feeRules[index].symbol)
+                        AppTextField("Symbol (e.g. ES)", text: feeBinding(rule.id, keyPath: \.symbol, fallback: ""))
                             .textInputAutocapitalization(.characters)
                     }
                     
                     HStack {
-                        AppDecimalField("Amount", value: $feeRules[index].amount, height: 34)
+                        AppDecimalField("Amount", value: feeBinding(rule.id, keyPath: \.amount, fallback: 0), height: 34)
                             .frame(maxWidth: 100)
                         
                         AppSegmentedBar(
-                            selection: $feeRules[index].mode,
+                            selection: feeBinding(rule.id, keyPath: \.mode, fallback: "execution"),
                             items: ["execution", "unit"],
                             titleFor: { $0 == "execution" ? "Execution" : "Unit" },
                             height: 32
@@ -173,14 +173,14 @@ public struct TradingSettingsView: View {
                         Text("Rule #\(index + 1)")
                             .font(AppTypography.captionBold)
                         Spacer()
-                        ModalDeleteButton { riskRules.remove(at: index) }
+                        ModalDeleteButton { riskRules.removeAll { $0.id == rule.id } }
                     }
                     
                     HStack {
                         let accIds = [""] + dataStore.accounts.map { $0.id }
                         AppCompactDropdown(
                             icon: "wallet.pass",
-                            selection: $riskRules[index].accountId,
+                            selection: riskBinding(rule.id, keyPath: \.accountId, fallback: ""),
                             options: accIds,
                             titleFor: { id in
                                 if id.isEmpty { return "All accounts" }
@@ -189,23 +189,23 @@ public struct TradingSettingsView: View {
                             height: 32
                         )
                         
-                        AppTextField("Symbol (e.g. NQ)", text: $riskRules[index].symbol)
+                        AppTextField("Symbol (e.g. NQ)", text: riskBinding(rule.id, keyPath: \.symbol, fallback: ""))
                             .textInputAutocapitalization(.characters)
                     }
                     
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Stop").font(AppTypography.caption)
-                            AppDecimalField("Stop", value: $riskRules[index].stop, height: 34)
+                            AppDecimalField("Stop", value: riskBinding(rule.id, keyPath: \.stop, fallback: 1), height: 34)
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Target").font(AppTypography.caption)
-                            AppDecimalField("Target", value: $riskRules[index].target, height: 34)
+                            AppDecimalField("Target", value: riskBinding(rule.id, keyPath: \.target, fallback: 2), height: 34)
                         }
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Unit").font(AppTypography.caption)
                             AppCompactDropdown(
-                                selection: $riskRules[index].mode,
+                                selection: riskBinding(rule.id, keyPath: \.mode, fallback: "price"),
                                 options: ["price", "percent"],
                                 titleFor: { $0 == "price" ? "Price pts" : "% entry" },
                                 height: 32
@@ -222,10 +222,30 @@ public struct TradingSettingsView: View {
         }
     }
     
+    private func feeBinding<T>(_ id: String, keyPath: WritableKeyPath<FeeRule, T>, fallback: T) -> Binding<T> {
+        Binding(
+            get: { feeRules.first(where: { $0.id == id })?[keyPath: keyPath] ?? fallback },
+            set: { newValue in
+                guard let idx = feeRules.firstIndex(where: { $0.id == id }) else { return }
+                feeRules[idx][keyPath: keyPath] = newValue
+            }
+        )
+    }
+
+    private func riskBinding<T>(_ id: String, keyPath: WritableKeyPath<RiskRule, T>, fallback: T) -> Binding<T> {
+        Binding(
+            get: { riskRules.first(where: { $0.id == id })?[keyPath: keyPath] ?? fallback },
+            set: { newValue in
+                guard let idx = riskRules.firstIndex(where: { $0.id == id }) else { return }
+                riskRules[idx][keyPath: keyPath] = newValue
+            }
+        )
+    }
+
     private var saveDefaultsButtonRow: some View {
         HStack(spacing: 12) {
             AppButton("Save defaults", icon: "checkmark", style: .primary, size: .compact) {
-                let be = Decimal(string: breakevenText) ?? 0
+                let be = Formatters.parseDecimal(breakevenText) ?? 0
                 dataStore.defaults = JournalDefaults(
                     breakeven: be,
                     breakevenMode: breakevenMode,
@@ -256,7 +276,7 @@ public struct TradingSettingsView: View {
             let parts = trimmed.split(separator: "=").map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count == 2,
                   !parts[0].isEmpty,
-                  let val = Decimal(string: parts[1]),
+                  let val = Formatters.parseDecimal(parts[1]),
                   val > 0 else {
                 multiplierError = "Check line \(index + 1): enter a unique symbol and a positive multiplier, such as ESU6=50."
                 return

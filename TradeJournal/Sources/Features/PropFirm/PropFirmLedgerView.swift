@@ -83,31 +83,73 @@ public struct PropFirmLedgerView: View {
         }
     }
     
+    var filteredReceipts: [PropReceiptItem] {
+        let sel = selectedCurrency.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard sel != "ALL" else { return dataStore.propReceipts }
+        let includedEntryIds = Set(filteredEntries.map { $0.id })
+        let derived = PropFirmEngine.derivedFirmCurrency(
+            entries: dataStore.propEntries,
+            accounts: dataStore.propAccounts
+        )
+        let standaloneCurrency = (derived.currency.isEmpty ? "USD" : derived.currency)
+            .uppercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return dataStore.propReceipts.filter { receipt in
+            // Receipts linked to a payout entry follow that parent entry's currency selection.
+            if let parent = PropFirmEngine.matchingPayoutEntry(
+                payoutId: receipt.payoutId,
+                entries: dataStore.propEntries
+            ) {
+                if parent.voided {
+                    let c = parent.currency.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                    return c == sel || (c.isEmpty && (sel == "USD" || sel.isEmpty))
+                }
+                return includedEntryIds.contains(parent.id)
+            }
+            // Standalone receipts use the same derived currency fallback as the engine.
+            return standaloneCurrency == sel
+                || (standaloneCurrency.isEmpty && (sel == "USD" || sel.isEmpty))
+        }
+    }
+    
     var movements: [CashMovementItem] {
         let sel = selectedCurrency.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        return PropFirmEngine.cashMovements(entries: filteredEntries, receipts: dataStore.propReceipts)
+        return PropFirmEngine.cashMovements(
+            entries: filteredEntries,
+            receipts: filteredReceipts,
+            accounts: dataStore.propAccounts
+        )
             .filter { mov in
                 let c = mov.currency.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
                 return sel == "ALL" || c == sel || (c.isEmpty && (sel == "USD" || sel.isEmpty))
             }
     }
     
+    var summaryMovements: [CashMovementItem] {
+        let target = displayCurrency.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return movements.filter { mov in
+            let c = mov.currency.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            return c == target || (c.isEmpty && target == "USD")
+        }
+    }
+
     var summary: CashSummaryResult {
-        (try? PropFirmEngine.cashSummary(rows: movements)) ?? CashSummaryResult(
+        (try? PropFirmEngine.cashSummary(rows: summaryMovements)) ?? CashSummaryResult(
             spentMinor: 0, refundsMinor: 0, netSpendMinor: 0, receivedMinor: 0, netMinor: 0, roi: nil
         )
     }
     
     var timelinePoints: [CashTimelinePoint] {
-        (try? PropFirmEngine.cashTimeline(rows: movements)) ?? []
+        (try? PropFirmEngine.cashTimeline(rows: summaryMovements)) ?? []
     }
     
     var payoutItems: [PayoutProgressResult] {
         let today = Formatters.isoDayString(from: Date())
         return PropFirmEngine.payoutProgress(
             entries: filteredEntries,
-            receipts: dataStore.propReceipts,
-            today: today
+            receipts: filteredReceipts,
+            today: today,
+            accounts: dataStore.propAccounts
         )
     }
     

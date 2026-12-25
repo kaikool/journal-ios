@@ -21,23 +21,25 @@ public struct DailyJournalListView: View {
         var lastList: [JournalDaySummary] = []
         var weekdayCache: [String: String] = [:]
     }
-    
-    private static let isoFormatter: DateFormatter = {
+
+    private func dayKeyFormatter(timeZone: TimeZone) -> DateFormatter {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
         return f
-    }()
+    }
     
-    private static let weekdayFormatter: DateFormatter = {
+    private func weekdayFormatter(timeZone: TimeZone) -> DateFormatter {
         let f = DateFormatter()
         f.dateFormat = "EEEE"
         f.locale = Locale(identifier: "en_US")
+        f.timeZone = timeZone
         return f
-    }()
+    }
     
     private var todayKey: String {
-        Self.isoFormatter.timeZone = env.currentTimeZone
-        return Self.isoFormatter.string(from: Date())
+        dayKeyFormatter(timeZone: env.currentTimeZone).string(from: Date())
     }
     
     private var baseDaysList: [JournalDaySummary] {
@@ -64,9 +66,10 @@ public struct DailyJournalListView: View {
     
     private func computeBaseDaysList() -> [JournalDaySummary] {
         let trades = dataStore.filteredTrades
-        Self.isoFormatter.timeZone = env.currentTimeZone
-        let isoFormatter = Self.isoFormatter
-        let weekdayFormatter = Self.weekdayFormatter
+        let timeZone = env.currentTimeZone
+        let isoFormatter = dayKeyFormatter(timeZone: timeZone)
+        let weekdayFormatter = weekdayFormatter(timeZone: timeZone)
+        let weekdayCachePrefix = "\(timeZone.identifier)|"
         
         // Collect all dates with trades or notes
         var dateMap: [String: [Trade]] = [:]
@@ -99,12 +102,13 @@ public struct DailyJournalListView: View {
         return sortedDates.compactMap { dKey -> JournalDaySummary? in
             let dayTrades = dateMap[dKey] ?? []
             let weekday: String
-            if let cachedW = cache.weekdayCache[dKey] {
+            let weekdayCacheKey = weekdayCachePrefix + dKey
+            if let cachedW = cache.weekdayCache[weekdayCacheKey] {
                 weekday = cachedW
             } else {
                 let dateObj = isoFormatter.date(from: dKey) ?? Date()
                 let computed = weekdayFormatter.string(from: dateObj).capitalized
-                cache.weekdayCache[dKey] = computed
+                cache.weekdayCache[weekdayCacheKey] = computed
                 weekday = computed
             }
             

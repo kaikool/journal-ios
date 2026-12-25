@@ -3,6 +3,13 @@ import Foundation
 // MARK: - Bulletproof Failover Pipeline & Local Heuristics
 extension AIReflectionService {
     
+    func isCancellationError(_ error: Error) -> Bool {
+        if Task.isCancelled || error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        let nsError = error as NSError
+        return nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
+    }
+
     // MARK: - Bulletproof Default High-Availability Pipeline
     func callDefaultProvider(
         action: AIReflectionAction,
@@ -17,6 +24,7 @@ extension AIReflectionService {
         conversationHistory: [AICoachMessage]? = nil
     ) async throws -> String {
         var lastCapturedError: Error?
+        if Task.isCancelled { throw CancellationError() }
         
         // Attempt 0: Gemini High-Speed Engine (if key configured in env or keychain)
         let geminiKey = (KeychainManager.get(forKey: "gemini_api_key") ?? AiSettingsConfig.defaultGeminiKey).trimmingCharacters(in: .whitespaces)
@@ -38,6 +46,7 @@ extension AIReflectionService {
                     conversationHistory: conversationHistory
                 )
             } catch {
+                if isCancellationError(error) { throw error }
                 lastCapturedError = error
                 AppLogger.warning("Gemini default fallback failed: \(error.localizedDescription)")
             }
@@ -65,6 +74,7 @@ extension AIReflectionService {
                         conversationHistory: conversationHistory
                     )
                 } catch {
+                    if isCancellationError(error) { throw error }
                     lastCapturedError = error
                     AppLogger.warning("Groq default key model '\(gModel)' failed: \(error.localizedDescription)")
                 }
@@ -91,6 +101,7 @@ extension AIReflectionService {
                         conversationHistory: conversationHistory
                     )
                 } catch {
+                    if isCancellationError(error) { throw error }
                     lastCapturedError = error
                     AppLogger.warning("Groq backup key model '\(bModel)' failed: \(error.localizedDescription)")
                 }
@@ -120,6 +131,8 @@ extension AIReflectionService {
                         conversationHistory: conversationHistory
                     )
                 } catch {
+                    if isCancellationError(error) { throw error }
+                    lastCapturedError = error
                     AppLogger.warning("OpenRouter fallback model '\(orModel)' failed: \(error.localizedDescription)")
                 }
             }

@@ -214,16 +214,17 @@ public enum AssetContractEngine {
         
         // Indices: prefix matching avoids classifying equities such as AES or WES as indices.
         if indexCodes.contains(where: { clean.hasPrefix($0) }) {
+            let quote = (clean.hasPrefix("GER") || clean.hasPrefix("DAX")) ? "EUR" : "USD"
             return SymbolSpec(
                 assetCategory: .index,
                 baseCurrency: "INDEX",
-                quoteCurrency: "USD",
+                quoteCurrency: quote,
                 contractSize: 1,
                 pipSize: 1,
                 defaultDecimals: 2,
                 cleanSymbol: clean,
                 pricePlaceholder: "35000.00",
-                lotDescription: "1 contract = 1 USD per point"
+                lotDescription: "1 contract = 1 \(quote) per point"
             )
         }
         
@@ -485,7 +486,7 @@ public enum AssetContractEngine {
         guard balance > 0, riskPercentage > 0, entryPrice > 0, stopLoss > 0, entryPrice != stopLoss else {
             return nil
         }
-        let riskRatio = riskPercentage > 1 ? (riskPercentage / 100) : riskPercentage
+        let riskRatio = riskPercentage / 100
         let riskAmount = balance * riskRatio
         let instrumentSpec = spec(for: symbol)
         let pipUnit = instrumentSpec.pipSize > 0 ? instrumentSpec.pipSize : 0.0001

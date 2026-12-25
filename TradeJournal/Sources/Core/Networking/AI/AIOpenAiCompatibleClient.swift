@@ -22,6 +22,7 @@ extension AIReflectionService {
         guard let url = URL(string: endpoint) else {
             throw URLError(.badURL)
         }
+        try Task.checkCancellation()
         
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -82,7 +83,10 @@ extension AIReflectionService {
             ["role": "system", "content": activeSystemPrompt]
         ]
         
-        let validHistory = (conversationHistory ?? []).filter { !$0.content.hasPrefix("⚠️") }
+        let validHistory = (conversationHistory ?? []).filter { msg in
+            let trimmed = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && !trimmed.hasPrefix("⚠️") && !trimmed.hasPrefix("Error:")
+        }
         if !validHistory.isEmpty {
             // 1. PINNED COMMITMENT ANCHOR: Preserve initial thesis so AI never loses memory across long multi-turn sessions
             var unpinnedHistory = validHistory
@@ -294,6 +298,7 @@ extension AIReflectionService {
         guard let url = URL(string: "https://api.anthropic.com/v1/messages") else {
             throw URLError(.badURL)
         }
+        try Task.checkCancellation()
         
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -351,17 +356,47 @@ extension AIReflectionService {
         }
         
         var anthropicMessages: [[String: Any]] = []
-        if let history = conversationHistory, !history.isEmpty {
-            let windowSize = 6
-            let windowMessages = Array(history.suffix(windowSize))
+        let validHistory = (conversationHistory ?? []).filter { msg in
+            let trimmed = msg.content.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && !trimmed.hasPrefix("⚠️") && !trimmed.hasPrefix("Error:")
+        }
+        if !validHistory.isEmpty {
+            let windowMessages = Array(validHistory.suffix(6))
+            var turns: [(role: String, text: String)] = []
             for (idx, msg) in windowMessages.enumerated() {
                 let isLast = (idx == windowMessages.count - 1)
-                if isLast && msg.role == "user" {
-                    anthropicMessages.append(["role": "user", "content": userMessageContent])
+                if isLast && msg.role == "user" { continue }
+                let role = msg.role == "assistant" ? "assistant" : "user"
+                var text = msg.content
+                if text.count > 1400 {
+                    text = String(text.prefix(1400)) + "\n[...trích lược ngữ cảnh trước...]"
+                }
+                if let last = turns.last, last.role == role {
+                    var merged = turns.removeLast()
+                    merged.text += "\n\n" + text
+                    turns.append(merged)
                 } else {
-                    anthropicMessages.append(["role": msg.role, "content": msg.content])
+                    turns.append((role: role, text: text))
                 }
             }
+            if let first = turns.first, first.role == "assistant" {
+                turns.insert((role: "user", text: "[Continuing the analysis session from earlier context]"), at: 0)
+            }
+            var finalUserContent: Any = userMessageContent
+            if let last = turns.last, last.role == "user" {
+                turns.removeLast()
+                if let parts = userMessageContent as? [[String: Any]] {
+                    finalUserContent = [["type": "text", "text": last.text + "\n\n"]] + parts
+                } else if let text = userMessageContent as? String {
+                    finalUserContent = [["type": "text", "text": last.text + "\n\n" + text]]
+                } else {
+                    finalUserContent = [["type": "text", "text": last.text], ["type": "text", "text": userContent]]
+                }
+            }
+            for turn in turns {
+                anthropicMessages.append(["role": turn.role, "content": turn.text])
+            }
+            anthropicMessages.append(["role": "user", "content": finalUserContent])
         } else {
             anthropicMessages.append(["role": "user", "content": userMessageContent])
         }

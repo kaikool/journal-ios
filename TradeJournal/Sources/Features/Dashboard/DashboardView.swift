@@ -24,6 +24,7 @@ public struct DashboardView: View {
     private static let dashboardUtcDateFormatter: DateFormatter = {
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd"
+        fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.timeZone = TimeZone(identifier: "UTC")
         return fmt
     }()
@@ -102,19 +103,22 @@ public struct DashboardView: View {
     // MARK: - Memoized Single-Pass Snapshot
     
     private var cache: DashboardCache { DashboardCache.shared }
-    
-    private static let monthPrefixFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM"
-        return f
-    }()
 
-    private static let monthNameFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "MMMM yyyy"
-        f.locale = Locale(identifier: "en_US")
-        return f
-    }()
+    private func monthPrefixString(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM"
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = env.currentTimeZone
+        return formatter.string(from: date)
+    }
+
+    private func monthNameString(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMMM yyyy"
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.timeZone = env.currentTimeZone
+        return formatter.string(from: date)
+    }
     
     private var snapshot: DashboardSnapshot {
         let key = "\(dataStore.selectedTimeRange.rawValue)_\(dataStore.selectedAccountId)_\(dataStore.filteredTrades.count)_\(dataStore.visibleAccounts.count)_\(dataStore.cacheVersion)_\(env.currentTimeZone.identifier)"
@@ -190,7 +194,7 @@ public struct DashboardView: View {
         let best = overview.days.max(by: { $0.netPnl < $1.netPnl })
         let worst = overview.days.min(by: { $0.netPnl < $1.netPnl })
         
-        let prefix = Self.monthPrefixFormatter.string(from: Date())
+        let prefix = monthPrefixString(Date())
         let monthDays = overview.days.filter { $0.date.hasPrefix(prefix) }
         let tradingDays = monthDays.count
         let winningDays = monthDays.filter { $0.netPnl > 0 }.count
@@ -241,7 +245,7 @@ public struct DashboardView: View {
     // MARK: - Calendar Widget Helpers
     
     var calendarWeeks: [[Date?]] {
-        let key = "\(env.currentTimeZone.identifier)_\(Self.monthPrefixFormatter.string(from: Date()))"
+        let key = "\(env.currentTimeZone.identifier)_\(monthPrefixString(Date()))"
         if cache.lastCalendarWeeksKey == key && !cache.lastCalendarWeeks.isEmpty {
             return cache.lastCalendarWeeks
         }
@@ -283,7 +287,7 @@ public struct DashboardView: View {
     }
     
     var monthName: String {
-        Self.monthNameFormatter.string(from: Date())
+        monthNameString(Date())
     }
     
     // MARK: - Dynamic Responsive Grid Computation (1:1 port of balancedDashboardSpans)

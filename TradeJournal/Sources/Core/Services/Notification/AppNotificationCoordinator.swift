@@ -91,12 +91,12 @@ public final class AppNotificationCoordinator: ObservableObject {
                     let subtitle = "Scheduled at \(timeStr)"
                     let body = "\(event.title) release in 15 minutes (\(timeStr)). Assess open exposure, trailing stop losses, or reduce position sizing."
                     
-                    AppNotificationManager.shared.scheduleNotification(
+                    scheduleTrackedNotification(
                         id: key15,
+                        category: .economicNews,
                         title: title,
                         subtitle: subtitle,
                         body: body,
-                        categoryIdentifier: NotificationCategory.economicNews.rawValue,
                         date: alert15Date,
                         userInfo: ["country": country, "eventTitle": event.title]
                     )
@@ -113,12 +113,12 @@ public final class AppNotificationCoordinator: ObservableObject {
                     let subtitle = "Scheduled in 5 Minutes"
                     let body = "\(event.title) release in 5 minutes. Expect severe slippage and spread expansion. Protect capital."
                     
-                    AppNotificationManager.shared.scheduleNotification(
+                    scheduleTrackedNotification(
                         id: key5,
+                        category: .economicNews,
                         title: title,
                         subtitle: subtitle,
                         body: body,
-                        categoryIdentifier: NotificationCategory.economicNews.rawValue,
                         date: alert5Date,
                         userInfo: ["country": country, "eventTitle": event.title]
                     )
@@ -147,12 +147,12 @@ public final class AppNotificationCoordinator: ObservableObject {
                     return "\(ev.title) (\(t) \(ev.country.uppercased()))"
                 }.joined(separator: ", ")
                 let extra = todayHighImpact.count > 4 ? " +\(todayHighImpact.count - 4) more" : ""
-                AppNotificationManager.shared.scheduleNotification(
+                scheduleTrackedNotification(
                     id: "news_daily_brief_today",
+                    category: .economicNews,
                     title: "[HIGH IMPACT NEWS BRIEF]",
                     subtitle: "\(todayHighImpact.count) Major Release(s) Today",
                     body: "\(listStr)\(extra).",
-                    categoryIdentifier: NotificationCategory.economicNews.rawValue,
                     date: briefDate,
                     userInfo: ["type": "news_daily_brief"]
                 )
@@ -256,12 +256,12 @@ public final class AppNotificationCoordinator: ObservableObject {
         let subtitle = "Daily Performance Summary"
         let body = "\(todayTrades.count) closed trades recorded today (Win Rate: \(Formatters.formatPercent(winRate)) • Net: \(netPnlStr)). Complete your post-market journal entry to document execution quality and lessons."
         
-        AppNotificationManager.shared.scheduleNotification(
+        scheduleTrackedNotification(
             id: "daily_journal_review_today",
+            category: .dailyJournalReview,
             title: title,
             subtitle: subtitle,
             body: body,
-            categoryIdentifier: NotificationCategory.dailyJournalReview.rawValue,
             date: targetDate,
             userInfo: ["type": "daily_journal_review"]
         )
@@ -305,6 +305,42 @@ public final class AppNotificationCoordinator: ObservableObject {
             timeZone: timeZone,
             userInfo: userInfo
         )
+        recordScheduledNotification(
+            id: id,
+            categoryIdentifier: category.rawValue,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            userInfo: userInfo
+        )
+    }
+    
+    private func scheduleTrackedNotification(
+        id: String,
+        category: NotificationCategory,
+        title: String,
+        subtitle: String?,
+        body: String,
+        date: Date,
+        userInfo: [String: String] = [:]
+    ) {
+        AppNotificationManager.shared.scheduleNotification(
+            id: id,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            categoryIdentifier: category.rawValue,
+            date: date,
+            userInfo: userInfo
+        )
+        recordScheduledNotification(
+            id: id,
+            categoryIdentifier: category.rawValue,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            userInfo: userInfo
+        )
     }
     
     private func dispatchNotificationNow(
@@ -339,13 +375,124 @@ public final class AppNotificationCoordinator: ObservableObject {
     
     // MARK: - In-App History & Feed Management
     
-    private func addNotificationToHistory(_ item: NotificationItem) {
-        recentNotifications.insert(item, at: 0)
+    /// Records a scheduled notification in the in-app feed (deduplicated by identifier).
+    /// Called from coordinator scheduling helpers and from AppNotificationManager for all
+    /// scheduled local notification paths so real alerts populate history/unread counts.
+    public func recordScheduledNotification(
+        id: String,
+        categoryIdentifier: String?,
+        title: String,
+        subtitle: String? = nil,
+        body: String,
+        userInfo: [String: String] = [:]
+    ) {
+        guard !recentNotifications.contains(where: { $0.id == id }) else { return }
+        let item = NotificationItem(
+            id: id,
+            category: Self.notificationCategory(from: categoryIdentifier),
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            timestamp: Date(),
+            isRead: false,
+            userInfo: userInfo
+        )
+        upsertNotificationItem(item, preserveRead: true)
+    }
+    
+    /// Records an actually delivered notification, ensuring it exists in history and is unread.
+    public func recordDeliveredNotification(
+        id: String,
+        categoryIdentifier: String?,
+        title: String,
+        subtitle: String? = nil,
+        body: String,
+        userInfo: [String: String] = [:]
+    ) {
+        let item = NotificationItem(
+            id: id,
+            category: Self.notificationCategory(from: categoryIdentifier),
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            timestamp: Date(),
+            isRead: false,
+            userInfo: userInfo
+        )
+        upsertNotificationItem(item, preserveRead: false)
+    }
+    
+    /// Marks a delivered/interacted notification as read, creating its history entry if missing.
+    public func markNotificationRead(
+        id: String,
+        categoryIdentifier: String? = nil,
+        title: String = "",
+        subtitle: String? = nil,
+        body: String = "",
+        userInfo: [String: String] = [:]
+    ) {
+        if recentNotifications.contains(where: { $0.id == id }) {
+            markAsRead(id: id)
+            return
+        }
+        guard !title.isEmpty || !body.isEmpty else { return }
+        let item = NotificationItem(
+            id: id,
+            category: Self.notificationCategory(from: categoryIdentifier),
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            timestamp: Date(),
+            isRead: true,
+            userInfo: userInfo
+        )
+        upsertNotificationItem(item, preserveRead: false)
+    }
+    
+    public func markAsRead(id: String) {
+        guard let idx = recentNotifications.firstIndex(where: { $0.id == id }) else { return }
+        guard !recentNotifications[idx].isRead else { return }
+        recentNotifications[idx].isRead = true
+        unreadCount = recentNotifications.filter { !$0.isRead }.count
+        saveHistory()
+    }
+    
+    private static func notificationCategory(from identifier: String?) -> NotificationCategory {
+        guard let id = identifier, !id.isEmpty else { return .marketStructure }
+        if let exact = NotificationCategory(rawValue: id) {
+            return exact
+        }
+        return .marketStructure
+    }
+    
+    private func upsertNotificationItem(_ item: NotificationItem, preserveRead: Bool) {
+        if let idx = recentNotifications.firstIndex(where: { $0.id == item.id }) {
+            let existing = recentNotifications[idx]
+            let resolvedRead = preserveRead ? existing.isRead : item.isRead
+            let updated = NotificationItem(
+                id: item.id,
+                category: item.category,
+                title: item.title,
+                subtitle: item.subtitle,
+                body: item.body,
+                timestamp: item.timestamp,
+                isRead: resolvedRead,
+                userInfo: item.userInfo
+            )
+            recentNotifications.remove(at: idx)
+            recentNotifications.insert(updated, at: 0)
+        } else {
+            recentNotifications.insert(item, at: 0)
+        }
         if recentNotifications.count > 50 {
             recentNotifications = Array(recentNotifications.prefix(50))
         }
         unreadCount = recentNotifications.filter { !$0.isRead }.count
         saveHistory()
+    }
+    
+    private func addNotificationToHistory(_ item: NotificationItem) {
+        upsertNotificationItem(item, preserveRead: true)
     }
     
     public func markAllAsRead() {

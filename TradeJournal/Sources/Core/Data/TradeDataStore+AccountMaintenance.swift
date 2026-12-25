@@ -6,49 +6,43 @@ extension TradeDataStore {
     public func deduplicateAndCleanAccounts() {
         refreshActiveAccountCache()
 
-        var canonicalMap: [String: String] = [:]
-        for acc in accounts where !acc.name.hasPrefix("Account ") {
-            let clean = acc.id.cleanAccountId
-            canonicalMap[clean] = acc.id
-            canonicalMap["the5ers_\(clean)"] = acc.id
-            canonicalMap["ctrader_\(clean)"] = acc.id
-            canonicalMap[acc.id] = acc.id
+        let hasRealAccounts = accounts.contains(where: { !$0.name.hasPrefix("Account ") })
+        if hasRealAccounts {
+            let referencedAccountIds = Set(trades.map(\.accountId))
+                .union(executions.map(\.accountId))
+                .union(propAccounts.compactMap(\.journalAccountId))
+                .union([selectedAccountId])
+            accounts.removeAll { acc in
+                acc.name.hasPrefix("Account ") && !referencedAccountIds.contains(acc.id)
+            }
         }
+
         var updatedTrades = trades
         var tradesChanged = false
         for i in 0..<updatedTrades.count {
-            if let canonical = canonicalMap[updatedTrades[i].accountId] {
-                if updatedTrades[i].accountId != canonical {
-                    updatedTrades[i].accountId = canonical
-                    tradesChanged = true
-                }
-            } else {
-                let clean = updatedTrades[i].accountId.cleanAccountId
-                if let canonical = canonicalMap[clean], updatedTrades[i].accountId != canonical {
-                    updatedTrades[i].accountId = canonical
-                    tradesChanged = true
-                }
+            let resolved = resolvedAccountId(for: updatedTrades[i].accountId)
+            if resolved != updatedTrades[i].accountId && accounts.contains(where: { $0.id == resolved }) {
+                updatedTrades[i].accountId = resolved
+                tradesChanged = true
             }
         }
         if tradesChanged {
             self.trades = updatedTrades
         }
 
-        if accounts.contains(where: { !$0.name.hasPrefix("Account ") }) && accounts.contains(where: { $0.name.hasPrefix("Account ") }) {
-            accounts.removeAll(where: { $0.name.hasPrefix("Account ") })
-        }
-
-        var seenCleanAccIds = Set<String>()
+        // Deduplicate by exact/normalized identity only: never collapse different broker namespaces
+        // that happen to share the same numeric account suffix.
+        var seenAccIds = Set<String>()
         var cleanedAccounts: [Account] = []
         for acc in accounts {
-            let clean = acc.id.cleanAccountId
-            if seenCleanAccIds.contains(clean) {
-                if (acc.id.hasPrefix("the5ers_") || acc.id.hasPrefix("ctrader_")), let idx = cleanedAccounts.firstIndex(where: { $0.id.isEquivalentAccountId(to: acc.id) }) {
+            let key = acc.id.normalizedAccountIdentity
+            if seenAccIds.contains(key) {
+                if acc.id.brokerAccountPrefix != nil, let idx = cleanedAccounts.firstIndex(where: { $0.id.normalizedAccountIdentity == key }) {
                     cleanedAccounts[idx] = acc
                 }
                 continue
             }
-            seenCleanAccIds.insert(clean)
+            seenAccIds.insert(key)
             cleanedAccounts.append(acc)
         }
         if cleanedAccounts.count != accounts.count {
@@ -56,17 +50,17 @@ extension TradeDataStore {
             self.accounts = cleanedAccounts
         }
 
-        var seenCleanPropIds = Set<String>()
+        var seenPropIds = Set<String>()
         var cleanedPropAccounts: [PropAccountItem] = []
         for p in propAccounts {
-            let clean = p.id.cleanAccountId
-            if seenCleanPropIds.contains(clean) {
-                if p.id.hasPrefix("the5ers_"), let idx = cleanedPropAccounts.firstIndex(where: { $0.id.isEquivalentAccountId(to: p.id) }) {
+            let key = p.id.normalizedAccountIdentity
+            if seenPropIds.contains(key) {
+                if p.id.brokerAccountPrefix != nil, let idx = cleanedPropAccounts.firstIndex(where: { $0.id.normalizedAccountIdentity == key }) {
                     cleanedPropAccounts[idx] = p
                 }
                 continue
             }
-            seenCleanPropIds.insert(clean)
+            seenPropIds.insert(key)
             cleanedPropAccounts.append(p)
         }
         if cleanedPropAccounts.count != propAccounts.count {
@@ -90,7 +84,7 @@ extension TradeDataStore {
             let curr = accounts[idx].currency.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
             if curr == "SEK" || curr == "SGD" {
                 let accId = accounts[idx].id
-                let accTrades = trades.filter { $0.accountId == accId || TradeDataStore.isSameAccountId($0.accountId, accId) }
+                let accTrades = trades.filter { accountMatches($0.accountId, accId) }
                 let hasExoticTrades = accTrades.contains { t in
                     let spec = AssetContractEngine.spec(for: t.symbol)
                     return spec.quoteCurrency == curr || spec.baseCurrency == curr
@@ -116,7 +110,6 @@ extension TradeDataStore {
     /// - Deduplicates and aligns all The5ers trades
     public func cleanupLegacyThe5ersCorruptions() {
         cleanupOpaqueThe5ersRecords()
-        cleanupOrphanedThe5ersReceipts()
         normalizePositionQuantitiesAndPnl()
         normalizeThe5ersExpenses()
         reconcileThe5ersPropAccounts()
@@ -136,12 +129,7 @@ extension TradeDataStore {
     }
 
     private func cleanupOrphanedThe5ersReceipts() {
-        let activeEntryIds = Set(propEntries.map { $0.id })
-        if propReceipts.contains(where: { $0.id.hasPrefix("the5ers_") && !activeEntryIds.contains($0.payoutId) }) {
-            propReceipts.removeAll(where: { rcpt in
-                rcpt.id.hasPrefix("the5ers_") && !activeEntryIds.contains(rcpt.payoutId)
-            })
-        }
+        // Intentionally retired: receipts can arrive before their payout entry and deleting them loses history.
     }
 
     private func normalizePositionQuantitiesAndPnl() {
@@ -155,6 +143,11 @@ extension TradeDataStore {
             modified = true
         }
         for i in 0..<localTrades.count {
+            // Legacy The5ers repair must never rewrite broker/EA-authoritative trades (MT5, Exness, cTrader).
+            guard localTrades[i].key.hasPrefix("the5ers_") || localTrades[i].accountId.hasPrefix("the5ers_") else {
+                continue
+            }
+
             if localTrades[i].notes?.hasPrefix("Position synced from") == true {
                 localTrades[i].notes = nil
                 modified = true
@@ -274,7 +267,7 @@ extension TradeDataStore {
             let closedIndices = currentTrades.indices.filter { idx in
                 let t = currentTrades[idx]
                 return t.symbol != "ACCOUNT" && t.status != .open && t.closedAt != nil &&
-                       (t.accountId == targetId || TradeDataStore.isSameAccountId(t.accountId, targetId))
+                       accountMatches(t.accountId, targetId)
             }
             if !closedIndices.isEmpty {
                 let tradeNetSum = closedIndices.reduce(Decimal.zero) { $0 + currentTrades[$1].netPnl }
@@ -329,144 +322,39 @@ extension TradeDataStore {
         }
     }
     
-    /// Deduplicates propEntries by ID and semantic signature (firm, kind, currency, amount, date, account)
+    /// Exact-ID deduplication only. Financial-proximity matching was removed because two distinct
+    /// purchases/payouts on nearby dates with similar amounts are valid separate ledger events.
     public func deduplicatePropEntries() {
         var seenIds = Set<String>()
-        var seenCanonicals = Set<String>()
         var cleaned: [PropEntryItem] = []
-
-        // Prioritize deterministic provider IDs ("the5ers_payout_...", "the5ers_purchase_...") over random UUIDs
-        let sortedEntries = propEntries.sorted { a, b in
-            let aIsDeterministic = a.id.hasPrefix("the5ers_payout_") || a.id.hasPrefix("the5ers_purchase_")
-            let bIsDeterministic = b.id.hasPrefix("the5ers_payout_") || b.id.hasPrefix("the5ers_purchase_")
-            if aIsDeterministic != bIsDeterministic {
-                return aIsDeterministic && !bIsDeterministic
-            }
-            return a.revision > b.revision
-        }
-
-        for entry in sortedEntries {
-            let canonId = PropFirmEngine.canonicalPayoutId(entry.id)
-
-            // 1. Direct duplicate ID check
-            if seenIds.contains(entry.id) {
-                continue
-            }
-
-            // 2. Canonical payout ID check
-            if !canonId.isEmpty && canonId != entry.id && seenCanonicals.contains(canonId) {
-                continue
-            }
-
-            // 3. Financial Reconciliation Match (firm, kind, currency, amountMinor, date within ±1 day)
-            if let existingIdx = cleaned.firstIndex(where: { kept in
-                kept.firm.lowercased() == entry.firm.lowercased() &&
-                kept.kind == entry.kind &&
-                kept.currency.uppercased() == entry.currency.uppercased() &&
-                abs(kept.amountMinor - entry.amountMinor) <= 50 &&
-                FlexibleDateParser.areDatesClose(kept.occurredOn, entry.occurredOn, maxDays: 1)
-            }) {
-                // If the discarded entry has user notes and the kept entry has default notes, preserve user notes
-                if !entry.notes.isEmpty && (cleaned[existingIdx].notes.isEmpty || cleaned[existingIdx].notes == "The5ers Official Withdrawal" || cleaned[existingIdx].notes == "The5ers Program Evaluation") {
-                    cleaned[existingIdx].notes = entry.notes
-                }
-                continue
-            }
-
+        for entry in propEntries {
+            if seenIds.contains(entry.id) { continue }
             seenIds.insert(entry.id)
-            if !canonId.isEmpty {
-                seenCanonicals.insert(canonId)
-            }
             cleaned.append(entry)
         }
-
         if cleaned.count != propEntries.count {
             AppLogger.info("Deduplicated propEntries: \(propEntries.count) -> \(cleaned.count)")
             self.propEntries = cleaned
         }
     }
 
-    /// Deduplicates propReceipts by ID and semantic payout reference
+    /// Exact-ID deduplication only.
     public func deduplicatePropReceipts() {
         var seenIds = Set<String>()
-        var seenCanonicals = Set<String>()
         var cleaned: [PropReceiptItem] = []
-
-        // Prioritize deterministic provider IDs ("the5ers_rcpt_...") over random UUIDs
-        let sortedReceipts = propReceipts.sorted { a, b in
-            let aIsDeterministic = a.id.hasPrefix("the5ers_rcpt_")
-            let bIsDeterministic = b.id.hasPrefix("the5ers_rcpt_")
-            if aIsDeterministic != bIsDeterministic {
-                return aIsDeterministic && !bIsDeterministic
-            }
-            return a.id > b.id
-        }
-
-        for rcpt in sortedReceipts {
-            if seenIds.contains(rcpt.id) {
-                continue
-            }
-            let canonPayout = PropFirmEngine.canonicalPayoutId(rcpt.payoutId)
-            let canonRcpt = PropFirmEngine.canonicalPayoutId(rcpt.id)
-
-            if !canonRcpt.isEmpty && canonRcpt != rcpt.id && seenCanonicals.contains(canonRcpt) {
-                continue
-            }
-
-            // Financial matching against already kept receipts
-            if let _ = cleaned.firstIndex(where: { kept in
-                abs(kept.amountMinor - rcpt.amountMinor) <= 50 &&
-                (kept.payoutId == rcpt.payoutId ||
-                 PropFirmEngine.canonicalPayoutId(kept.payoutId) == canonPayout ||
-                 FlexibleDateParser.areDatesClose(kept.occurredOn, rcpt.occurredOn, maxDays: 1))
-            }) {
-                continue
-            }
-
+        for rcpt in propReceipts {
+            if seenIds.contains(rcpt.id) { continue }
             seenIds.insert(rcpt.id)
-            if !canonRcpt.isEmpty {
-                seenCanonicals.insert(canonRcpt)
-            }
             cleaned.append(rcpt)
         }
-
         if cleaned.count != propReceipts.count {
             AppLogger.info("Deduplicated propReceipts: \(propReceipts.count) -> \(cleaned.count)")
             self.propReceipts = cleaned
         }
     }
 
-    /// Reconciles orphan prop receipts to ensure a corresponding payout entry exists in propEntries
-    public func reconcileReceiptsToEntries() {
-        for rcpt in propReceipts where !rcpt.voided {
-            let canonPayout = PropFirmEngine.canonicalPayoutId(rcpt.payoutId)
-            let hasEntry = propEntries.contains(where: {
-                $0.id == rcpt.payoutId ||
-                PropFirmEngine.canonicalPayoutId($0.id) == canonPayout ||
-                (!canonPayout.isEmpty && $0.id.contains(canonPayout))
-            })
-            if !hasEntry {
-                let payoutEntryId = rcpt.payoutId.isEmpty ? "the5ers_payout_\(rcpt.id)" : rcpt.payoutId
-                let grossMinor = Int64(round(Double(rcpt.amountMinor) / 0.8))
-                let newEntry = PropEntryItem(
-                    id: payoutEntryId,
-                    accountId: nil,
-                    firm: "The5ers",
-                    kind: "payout",
-                    category: "payout",
-                    currency: "USD",
-                    amountMinor: grossMinor,
-                    splitBps: 8000,
-                    feeMinor: 0,
-                    occurredOn: rcpt.occurredOn,
-                    status: .completed,
-                    reference: rcpt.reference.isEmpty ? "Settlement Receipt" : rcpt.reference,
-                    notes: rcpt.notes
-                )
-                propEntries.append(newEntry)
-            }
-        }
-    }
+    /// Retired: never synthesize payout entries from receipts (fee/net assumptions were incorrect).
+    public func reconcileReceiptsToEntries() {}
 
     public func createInitialDefaultAccount() {
         let defaultAcc = Account(

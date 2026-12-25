@@ -202,38 +202,58 @@ public enum TradeReconstructionEngine {
         var keyCollisions: [String: Int] = [:]
         
 // 1. Group by accountId + symbol + importGroup + symbol + importGroup
-        var groups: [String: [Execution]] = [:]
-        for execution in executions {
+        var groups: [String: [(execution: Execution, sequence: Int)]] = [:]
+        for (sequence, execution) in executions.enumerated() {
 // Core implementation detail
             let groupKey = "\(execution.accountId)\u{0000}\(execution.symbol)"
-            groups[groupKey, default: []].append(execution)
+            groups[groupKey, default: []].append((execution, sequence))
         }
         
 // 2. Process each group sequentially
-        for (_, groupExecutions) in groups {
-            var group = groupExecutions
-            // Stable chronological ordering of executions within the symbol group
+        for (_, groupItems) in groups {
+            var group = groupItems
+            // Stable chronological ordering of executions within the symbol group. Same-second
+            // fills preserve their source/insertion order instead of depending on random UUIDs.
             group.sort {
-                if $0.executedAt != $1.executedAt {
-                    return $0.executedAt < $1.executedAt
+                if $0.execution.executedAt != $1.execution.executedAt {
+                    return $0.execution.executedAt < $1.execution.executedAt
                 }
-                return $0.id < $1.id
+                if $0.sequence != $1.sequence {
+                    return $0.sequence < $1.sequence
+                }
+                return $0.execution.id < $1.execution.id
             }
             
-            guard let first = group.first else { continue }
+            guard let first = group.first?.execution else { continue }
             let accountId = first.accountId
             let symbol = first.symbol
             let multiplier = AssetContractEngine.contractMultiplier(for: symbol, customMultipliers: options.multipliers)
-            let assetClass = group.first(where: { $0.assetClass != nil })?.assetClass
+            let assetClass = group.first(where: { $0.execution.assetClass != nil })?.execution.assetClass
                 ?? AssetContractEngine.assetClass(for: symbol)
             let customMultiplier = AssetContractEngine.customMultiplier(for: symbol, multipliers: options.multipliers)
             
             var cycle: OpenCycle? = nil
             
-            for execution in group {
+            for item in group {
+                let execution = item.execution
                 var signedQty = execution.side == .buy ? execution.quantity : -execution.quantity
                 var feeRemaining = toReportingCurrency(execution.fee, options: options)
                 var swapRemaining = toReportingCurrency(execution.swap ?? 0, options: options)
+                // Default fees are derived once for the whole execution and then allocated across
+                // the entry/exit chunks it produces. This keeps "execution" mode fees from being
+                // charged again for every split or flip chunk, and keeps unit mode totals exact.
+                let defaultFeeTotal: Decimal
+                if execution.fee == 0 && abs(execution.quantity) > flatEpsilon {
+                    defaultFeeTotal = JournalDefaultsEngine.defaultFeePerUnit(
+                        quantity: abs(execution.quantity),
+                        accountId: accountId,
+                        symbol: symbol,
+                        defaults: options.defaults
+                    )
+                } else {
+                    defaultFeeTotal = 0
+                }
+                var defaultFeeRemaining = defaultFeeTotal
                 var counted = false
                 
                 while abs(signedQty) > flatEpsilon {
@@ -262,9 +282,10 @@ public enum TradeReconstructionEngine {
                         activeCycle.lots.append(OpenLot(quantity: qty, price: execution.price))
                         activeCycle.entryQuantity += qty
                         activeCycle.entryNotional += qty * execution.price
-                        activeCycle.fees += feeRemaining + defaultFeeShare(quantity: qty, reportedFee: execution.fee, options: options, accountId: accountId, symbol: symbol)
+                        activeCycle.fees += feeRemaining + defaultFeeRemaining
                         activeCycle.swap += swapRemaining
                         feeRemaining = 0
+                        defaultFeeRemaining = 0
                         swapRemaining = 0
                         signedQty = 0
                     } else {
@@ -285,24 +306,28 @@ public enum TradeReconstructionEngine {
                             entryNotional: matchedNotional
                         ).amount
                         
-                        // Fee and swap are split proportionally over the chunks of this execution.
-                        // Multiplying before dividing keeps the split exact, and the last chunk of an
-                        // execution takes the remainder so the parts always add up to the original.
+                        // Fee, default fee and swap are split proportionally over the chunks of this
+                        // execution. Multiplying before dividing keeps the split exact, and the last
+                        // chunk takes the remainder so the parts always add up to the original.
                         let feeShare: Decimal
                         let swapShare: Decimal
+                        let defaultFeeChunkShare: Decimal
                         let remainingQtyAfterChunk = abs(signedQty) - exitQty
                         if remainingQtyAfterChunk <= flatEpsilon {
                             feeShare = feeRemaining
                             swapShare = swapRemaining
+                            defaultFeeChunkShare = defaultFeeRemaining
                         } else {
                             feeShare = (feeRemaining * exitQty) / abs(signedQty)
                             swapShare = (swapRemaining * exitQty) / abs(signedQty)
+                            defaultFeeChunkShare = (defaultFeeRemaining * exitQty) / abs(signedQty)
                         }
                         
                         activeCycle.grossPnl += chunkGross
-                        activeCycle.fees += feeShare + defaultFeeShare(quantity: exitQty, reportedFee: execution.fee, options: options, accountId: accountId, symbol: symbol)
+                        activeCycle.fees += feeShare + defaultFeeChunkShare
                         activeCycle.swap += swapShare
                         feeRemaining -= feeShare
+                        defaultFeeRemaining -= defaultFeeChunkShare
                         swapRemaining -= swapShare
                         activeCycle.exitQuantity += exitQty
                         activeCycle.exitNotional += exitNotional
@@ -344,6 +369,9 @@ public enum TradeReconstructionEngine {
                 if feeRemaining != 0, let activeCycle = cycle {
                     activeCycle.fees += feeRemaining
                 }
+                if defaultFeeRemaining != 0, let activeCycle = cycle {
+                    activeCycle.fees += defaultFeeRemaining
+                }
                 if swapRemaining != 0, let activeCycle = cycle {
                     activeCycle.swap += swapRemaining
                 }
@@ -376,24 +404,6 @@ public enum TradeReconstructionEngine {
         }
         
         return trips
-    }
-    
-    /// Fee configured in the journal defaults for fills that do not carry a broker commission.
-    /// Broker reported fees always win, so the rule is only a fallback.
-    private static func defaultFeeShare(
-        quantity: Decimal,
-        reportedFee: Decimal,
-        options: Options,
-        accountId: String,
-        symbol: String
-    ) -> Decimal {
-        guard reportedFee == 0 else { return 0 }
-        return JournalDefaultsEngine.defaultFeePerUnit(
-            quantity: quantity,
-            accountId: accountId,
-            symbol: symbol,
-            defaults: options.defaults
-        )
     }
     
     /// Break-even band (net P&L) configured for the journal, in the reporting currency.

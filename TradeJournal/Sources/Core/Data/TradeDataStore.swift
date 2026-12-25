@@ -2,22 +2,9 @@ import Foundation
 import Combine
 
 /// Central reactive data store managing accounts, trades, executions, notes, playbooks, and prop accounts.
-/// Acts as a unified facade coordinating dedicated domain stores:
-/// - `TradesDomainStore` (trades, executions, trade metrics)
-/// - `AccountsDomainStore` (accounts, active account selection, caching)
-/// - `PropFirmDomainStore` (prop evaluations, funded accounts, receipts)
-/// - `NotebookDomainStore` (folders, notes, calendar days)
-/// - `PlaybooksDomainStore` (playbooks, rules, assessments)
 @MainActor
 public final class TradeDataStore: ObservableObject {
     public static let shared = TradeDataStore()
-    
-    // MARK: - Domain Sub-Stores
-    public let tradesStore = TradesDomainStore()
-    public let accountsStore = AccountsDomainStore()
-    public let propFirmStore = PropFirmDomainStore()
-    public let notebookStore = NotebookDomainStore()
-    public let playbooksStore = PlaybooksDomainStore()
     
     @Published public var accounts: [Account] = [] {
         didSet { invalidatePerformanceCaches() }
@@ -63,7 +50,14 @@ public final class TradeDataStore: ObservableObject {
     @Published public var generalSettings: GeneralSettingsConfig = .default
     @Published public var currencyConversion: CurrencyConversion = .default
     @Published public var marketConnections: MarketConnectionConfig = .default
-    @Published public var aiSettings: AiSettingsConfig = .default
+    @Published public var aiSettings: AiSettingsConfig = .default {
+        didSet {
+            if !isApplyingLoadedSettings {
+                aiSettingsUpdatedAt = Date()
+            }
+        }
+    }
+    public var aiSettingsUpdatedAt: Date? = nil
     @Published public var isSyncing: Bool = false
     @Published public var lastSyncError: String? = nil
     @Published public var lastSyncSummary: String? = nil
@@ -73,6 +67,24 @@ public final class TradeDataStore: ObservableObject {
     internal var executionHashes: Set<String> = []
     internal var hydrationTask: Task<Void, Never>? = nil
     internal var saveDebounceTask: Task<Void, Never>? = nil
+    internal var saveGeneration: UInt64 = 0
+
+    /// Local tombstones for entities deleted while offline or before remote deletion succeeded.
+    /// Prevents the next sync from re-importing deleted rows and retries the remote delete.
+    public var pendingDeletedTradeKeys: Set<String> = []
+    public var pendingDeletedExecutionIds: Set<String> = []
+    public var pendingDeletedAccountIds: Set<String> = []
+    public var pendingDeletedNoteIds: Set<String> = []
+    public var pendingDeletedJournalDates: Set<String> = []
+    public var pendingDeletedAttachmentIds: Set<String> = []
+    public var pendingDeletedAttachmentPaths: [String: String] = [:]
+    public var pendingDeletedMissedTradeIds: Set<String> = []
+    public var pendingDeletedPropAccountIds: Set<String> = []
+    public var pendingDeletedPropEntryIds: Set<String> = []
+
+    internal var isApplyingLoadedSettings = false
+    internal var persistenceRecoveryFailed = false
+    internal var activeSupabaseSyncTask: Task<Void, Never>? = nil
     
     // MARK: - Performance Caching
     internal var _cachedFilteredTrades: [Trade]? = nil

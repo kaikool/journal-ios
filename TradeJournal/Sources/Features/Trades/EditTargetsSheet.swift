@@ -582,16 +582,32 @@ public struct EditTargetsSheet: View {
     
     // MARK: - Save
     private func saveTargets() {
+        // Merge against the freshest trade so concurrent Realtime/AI/user edits to other
+        // annotation fields are never overwritten by this sheet's captured snapshot.
+        guard let latest = dataStore.trades.first(where: { $0.key == trade.key }) else {
+            // The trade was deleted while this sheet was open; never update a stale record.
+            dismiss()
+            return
+        }
+        let originalStopLossText = Formatters.formatDecimalInput(trade.stopLoss, maxDecimals: 5)
+        let originalProfitTargetText = Formatters.formatDecimalInput(trade.profitTarget, maxDecimals: 5)
+        let stopLossEdited = stopLossText != originalStopLossText
+        let profitTargetEdited = profitTargetText != originalProfitTargetText
+
+        let mergedStopLoss = stopLossEdited ? stopLoss : latest.stopLoss
+        let mergedProfitTarget = profitTargetEdited ? profitTarget : latest.profitTarget
+        let mergedReviewedAt = (stopLossEdited || profitTargetEdited) ? Date() : latest.reviewedAt
+
         dataStore.updateTradeAnnotations(
             key: trade.key,
-            notes: trade.notes,
-            tags: trade.tags,
-            mistakes: trade.mistakes,
-            stopLoss: stopLoss,
-            profitTarget: profitTarget,
-            rating: trade.rating,
-            playbookId: trade.playbookId,
-            reviewedAt: Date()
+            notes: latest.notes,
+            tags: latest.tags,
+            mistakes: latest.mistakes,
+            stopLoss: mergedStopLoss,
+            profitTarget: mergedProfitTarget,
+            rating: latest.rating,
+            playbookId: latest.playbookId,
+            reviewedAt: mergedReviewedAt
         )
         
         if let updated = dataStore.trades.first(where: { $0.key == trade.key }) {

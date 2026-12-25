@@ -14,8 +14,7 @@ public struct MarketDataSettingsView: View {
     public init() {}
     
     private var isOandaConfigured: Bool {
-        let key = KeychainManager.get(forKey: "oanda_api_key") ?? AppSecretsLoader.loadSecret(named: "OANDA_API_KEY") ?? dataStore.marketConnections.oandaApiKey
-        return !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        MarketDataService.shared.effectiveOandaCredentials(config: dataStore.marketConnections) != nil
     }
     
     private var customTradeHistorySymbols: [String] {
@@ -200,8 +199,9 @@ public struct MarketDataSettingsView: View {
         isTestingOanda = true
         oandaStatus = "Pinging OANDA API..."
         Task {
-            let key = KeychainManager.get(forKey: "oanda_api_key") ?? AppSecretsLoader.loadSecret(named: "OANDA_API_KEY") ?? dataStore.marketConnections.oandaApiKey
-            let acc = AppSettingsStore.shared.oandaAccountId ?? AppSecretsLoader.loadSecret(named: "OANDA_ACCOUNT_ID") ?? dataStore.marketConnections.oandaAccountId
+            let creds = MarketDataService.shared.effectiveOandaCredentials(config: dataStore.marketConnections)
+            let key = creds?.apiKey ?? ""
+            let acc = creds?.accountId ?? ""
             let res = await AppServices.current.marketData.testOandaConnection(
                 apiKey: key,
                 accountId: acc,

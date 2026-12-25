@@ -30,6 +30,10 @@ public struct TradeDetailView: View {
         self._selectedPlaybookId = State(initialValue: trade.playbookId ?? "")
     }
     
+    private var isSyncedTrade: Bool {
+        dataStore.isSyncedTrade(trade)
+    }
+
     private var ticketDisplay: String? {
         if let firstId = trade.executionIds.first, !firstId.isEmpty {
             return Formatters.formatEntityId(firstId)
@@ -199,14 +203,8 @@ public struct TradeDetailView: View {
                 attachmentsSection
                 
                 // 7. Actions (AI Coach, Replay, Edit, Delete)
-                TradeDetailActionsCard(
-                    isTradeOpen: trade.status == .open || trade.closedAt == nil,
-                    onAICoach: { showAICoachSheet = true },
-                    onReplay: { showReplayView = true },
-                    onEdit: { showEditTradeSheet = true },
-                    onDelete: { showDeleteAlert = true }
-                )
-                .padding(.top, 4)
+                tradeActionsSection
+                    .padding(.top, 4)
             }
             .padding(.horizontal, 14)
             .padding(.top, 8)
@@ -241,13 +239,7 @@ public struct TradeDetailView: View {
         .enableNativePopGesture()
         .sheet(isPresented: $showAICoachSheet) {
             TradeAICoachSheet(trade: trade) { updated in
-                self.trade = updated
-                let cleanNote: String = {
-                    guard let notes = updated.notes else { return "" }
-                    if notes.hasPrefix("Position synced from") { return "" }
-                    return notes
-                }()
-                self.noteContent = cleanNote
+                applyUpdatedTrade(updated, forceNotes: true)
             }
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
@@ -263,6 +255,7 @@ public struct TradeDetailView: View {
             message: "This trade and its associated executions will be permanently removed.",
             confirmTitle: "Delete permanently"
         ) {
+            guard !dataStore.isSyncedTrade(trade) else { return }
             dataStore.deleteTrade(key: trade.key)
             dismiss()
         }
@@ -270,26 +263,69 @@ public struct TradeDetailView: View {
             EditTargetsSheet(trade: trade) { updated in
                 self.trade = updated
             }
+            .id(trade)
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showEditTradeSheet) {
             EditManualTradeSheet(trade: trade) { updated in
-                self.trade = updated
-                let cleanNote: String = {
-                    guard let notes = updated.notes else { return "" }
-                    if notes.hasPrefix("Position synced from") { return "" }
-                    return notes
-                }()
-                self.noteContent = cleanNote
-                self.selectedPlaybookId = updated.playbookId ?? ""
+                applyUpdatedTrade(updated, forceNotes: true)
             }
+            .id(trade)
         }
         .onChange(of: dataStore.trades) { _, newTrades in
             if let fresh = newTrades.first(where: { $0.key == trade.key }) {
-                self.trade = fresh
+                applyUpdatedTrade(fresh, forceNotes: false)
             }
         }
+    }
+
+    private func cleanedNote(_ notes: String?) -> String {
+        guard let notes else { return "" }
+        if notes.hasPrefix("Position synced from") { return "" }
+        return notes
+    }
+
+    @ViewBuilder
+    private var tradeActionsSection: some View {
+        let isTradeOpen = trade.status == .open || trade.closedAt == nil
+        VStack(spacing: 8) {
+            AppSecondaryButton(
+                isTradeOpen ? "AI Trade Coach • Live Advisory" : "AI Trade Coach • Post-Mortem",
+                icon: "sparkles",
+                fullWidth: true,
+                height: 38
+            ) {
+                showAICoachSheet = true
+            }
+
+            HStack(spacing: 8) {
+                AppSecondaryButton("Replay", icon: "play.fill", fullWidth: true, height: 36) {
+                    showReplayView = true
+                }
+                AppSecondaryButton("Edit Trade", icon: "pencil", fullWidth: true, height: 36) {
+                    showEditTradeSheet = true
+                }
+            }
+
+            if !isSyncedTrade {
+                AppDestructiveButton("Delete Trade", icon: "trash", fullWidth: true, height: 34) {
+                    guard !isSyncedTrade else { return }
+                    showDeleteAlert = true
+                }
+            }
+        }
+    }
+
+    /// Keeps the local draft note when the store changes externally; explicit saves always overwrite it.
+    private func applyUpdatedTrade(_ updated: Trade, forceNotes: Bool) {
+        let previousCleaned = cleanedNote(trade.notes)
+        let freshCleaned = cleanedNote(updated.notes)
+        if forceNotes || noteContent == previousCleaned {
+            noteContent = freshCleaned
+        }
+        selectedPlaybookId = updated.playbookId ?? ""
+        self.trade = updated
     }
     
     // MARK: - 2b. Partial Exits Card
@@ -386,7 +422,7 @@ public struct TradeDetailView: View {
         )
         
         if let updated = dataStore.trades.first(where: { $0.key == trade.key }) {
-            self.trade = updated
+            applyUpdatedTrade(updated, forceNotes: true)
         }
     }
 }

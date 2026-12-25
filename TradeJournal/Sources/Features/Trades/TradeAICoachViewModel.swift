@@ -33,6 +33,10 @@ public final class TradeAICoachViewModel: ObservableObject {
     @Published public var isSubmittingFollowUp: Bool = false
     @Published public var isChartInteracting: Bool = false
 
+    private var coachingGeneration: Int = 0
+    private var followUpTask: Task<Void, Never>?
+    private var barsRefreshTask: Task<Void, Never>?
+
     public init(trade: Trade, onTradeUpdated: ((Trade) -> Void)? = nil) {
         self.trade = trade
         self.onTradeUpdated = onTradeUpdated
@@ -51,8 +55,9 @@ public final class TradeAICoachViewModel: ObservableObject {
             self.coachingResult = cached.result
             self.followUpMessages = cached.followUps
             self.isLoading = false
-            Task {
-                await refreshActiveBars(dataStore: dataStore, force: false)
+            barsRefreshTask?.cancel()
+            barsRefreshTask = Task { [weak self] in
+                await self?.refreshActiveBars(dataStore: dataStore, force: false)
             }
             return
         }
@@ -74,25 +79,44 @@ public final class TradeAICoachViewModel: ObservableObject {
         await runCoachingAnalysis(dataStore: dataStore)
     }
 
+    public func cancelAll() {
+        coachingGeneration += 1
+        followUpTask?.cancel()
+        followUpTask = nil
+        barsRefreshTask?.cancel()
+        barsRefreshTask = nil
+        isLoading = false
+        isSubmittingFollowUp = false
+    }
+
     public func refreshActiveBars(dataStore: TradeDataStore, force: Bool = false) async {
+        let requestedResolution = selectedResolution
+        let requestedTradeKey = trade.key
         do {
             let res = try await AppServices.current.marketData.fetchBarsForTrade(
                 trade: trade,
                 config: dataStore.marketConnections,
-                resolution: selectedResolution,
+                resolution: requestedResolution,
                 forceRefresh: force
             )
+            guard !Task.isCancelled,
+                  requestedResolution == self.selectedResolution,
+                  requestedTradeKey == self.trade.key else { return }
             self.activeBars = res.bars
             self.activeBarsCount = res.bars.count
             self.activeCandleProvider = res.provider
         } catch {
+            if Task.isCancelled { return }
             if let symRes = try? await AppServices.current.marketData.fetchBarsForSymbol(
                 symbol: trade.symbol,
                 config: dataStore.marketConnections,
-                resolution: selectedResolution,
+                resolution: requestedResolution,
                 count: 100,
                 forceRefresh: force
             ), !symRes.bars.isEmpty {
+                guard !Task.isCancelled,
+                      requestedResolution == self.selectedResolution,
+                      requestedTradeKey == self.trade.key else { return }
                 self.activeBars = symRes.bars
                 self.activeBarsCount = symRes.bars.count
                 self.activeCandleProvider = symRes.provider
@@ -101,10 +125,17 @@ public final class TradeAICoachViewModel: ObservableObject {
     }
 
     public func runCoachingAnalysis(dataStore: TradeDataStore) async {
+        coachingGeneration += 1
+        let generation = coachingGeneration
+        let requestedResolution = selectedResolution
         self.isLoading = true
         self.errorMessage = nil
         self.isSavedToNotes = false
         self.isSavedToNotebook = false
+
+        func isCurrent() -> Bool {
+            !Task.isCancelled && generation == self.coachingGeneration && requestedResolution == self.selectedResolution
+        }
 
         var candleSummary: String? = nil
         var fetchedBars: [MarketBar]? = nil
@@ -112,9 +143,10 @@ public final class TradeAICoachViewModel: ObservableObject {
             let res = try await AppServices.current.marketData.fetchBarsForTrade(
                 trade: trade,
                 config: dataStore.marketConnections,
-                resolution: selectedResolution,
+                resolution: requestedResolution,
                 forceRefresh: isOpen
             )
+            guard isCurrent() else { return }
             fetchedBars = res.bars
             self.activeCandleProvider = res.provider
             self.activeBarsCount = res.bars.count
@@ -125,9 +157,10 @@ public final class TradeAICoachViewModel: ObservableObject {
                 let lows = recent.map { $0.low }
                 let maxH = highs.max() ?? 0
                 let minL = lows.min() ?? 0
-                candleSummary = "Past \(recent.count) candles (\(selectedResolution) from \(res.provider)): High \(Formatters.price(maxH)), Low \(Formatters.price(minL)), Close \(Formatters.price(recent.last?.close ?? 0))."
+                candleSummary = "Past \(recent.count) candles (\(requestedResolution) from \(res.provider)): High \(Formatters.price(maxH, symbol: trade.symbol)), Low \(Formatters.price(minL, symbol: trade.symbol)), Close \(Formatters.price(recent.last?.close ?? 0, symbol: trade.symbol))."
             }
         } catch {
+            if Task.isCancelled || generation != self.coachingGeneration { return }
             AppLogger.warning("Candle fetch for trade failed: \(error.localizedDescription). Proceeding with numerical metrics.")
         }
 
@@ -135,15 +168,17 @@ public final class TradeAICoachViewModel: ObservableObject {
             if let symRes = try? await AppServices.current.marketData.fetchBarsForSymbol(
                 symbol: trade.symbol,
                 config: dataStore.marketConnections,
-                resolution: selectedResolution,
+                resolution: requestedResolution,
                 count: 100,
                 forceRefresh: false
             ), !symRes.bars.isEmpty {
+                guard isCurrent() else { return }
                 fetchedBars = symRes.bars
                 self.activeCandleProvider = symRes.provider
                 self.activeBarsCount = symRes.bars.count
             }
         }
+        guard isCurrent() else { return }
 
         self.activeBars = fetchedBars
 
@@ -158,6 +193,7 @@ public final class TradeAICoachViewModel: ObservableObject {
                 chartImageBase64: chartBase64,
                 linkedPreTradePlan: linkedPreTradePlan
             )
+            guard isCurrent() else { return }
             self.coachingResult = response
             self.isLoading = false
             AICoachSessionStore.shared.save(key: self.trade.key, result: response, followUps: self.followUpMessages)
@@ -167,17 +203,24 @@ public final class TradeAICoachViewModel: ObservableObject {
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 if !lessonText.isEmpty {
                     let cleanLesson = lessonText.prefix(250).description
+                    let accountCurrency = dataStore.accounts.first(where: { $0.id == self.trade.accountId })?.currency ?? "USD"
                     let newLesson = TraderAILesson(
+                        id: TraderAILesson.deterministicId(tradeKey: self.trade.key),
                         symbol: self.trade.symbol,
                         setupType: "\(self.trade.direction == .short ? "SELL" : "BUY") \(self.trade.symbol)",
                         mistakeTag: self.trade.mistakes.first,
                         lesson: cleanLesson,
-                        context: "Lệnh \(self.trade.symbol) (\(Formatters.price(self.trade.netPnl))$)"
+                        context: "Lệnh \(self.trade.symbol) (\(Formatters.formatPnL(self.trade.netPnl, currency: accountCurrency)))"
                     )
                     AIAdvisorMemoryEngine.shared.saveLesson(newLesson)
                 }
             }
         } catch {
+            if Task.isCancelled {
+                if generation == self.coachingGeneration { self.isLoading = false }
+                return
+            }
+            guard generation == self.coachingGeneration else { return }
             self.errorMessage = error.localizedDescription
             self.isLoading = false
         }

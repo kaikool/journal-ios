@@ -245,20 +245,29 @@ public enum FinancialMetricsEngine {
         var events: [(date: Date, t: String, pnl: Decimal)] = []
 
         for trade in trades {
-            if trade.exits.isEmpty && trade.status != .open, let closedAt = trade.closedAt {
-                if dateFormatter.string(from: closedAt) == date {
+            if trade.exits.isEmpty {
+                if trade.status != .open, let closedAt = trade.closedAt,
+                   dateFormatter.string(from: closedAt) == date {
                     events.append((closedAt, isoFormatter.string(from: closedAt), trade.netPnl))
                 }
                 continue
             }
             let totalExitQty = trade.exits.reduce(Decimal.zero) { $0 + $1.quantity }
+            let allocationBase = max(trade.quantity, totalExitQty)
+            var matchedExitCount = 0
             for exit in trade.exits {
                 guard let execTime = executionTimes[exit.executionId],
                       dateFormatter.string(from: execTime) == date else { continue }
-                let share = totalExitQty > 0 ? (exit.quantity / totalExitQty) : 0
+                let share = allocationBase > 0 ? (exit.quantity / allocationBase) : 0
                 let feeShare = trade.fees * share
                 let swapShare = trade.swapAmount * share
                 events.append((execTime, isoFormatter.string(from: execTime), exit.grossPnl - feeShare + swapShare))
+                matchedExitCount += 1
+            }
+            // Legacy/imported trades can have exits without execution timestamps: fall back to close date
+            if matchedExitCount == 0, trade.status != .open, let closedAt = trade.closedAt,
+               dateFormatter.string(from: closedAt) == date {
+                events.append((closedAt, isoFormatter.string(from: closedAt), trade.netPnl))
             }
         }
 

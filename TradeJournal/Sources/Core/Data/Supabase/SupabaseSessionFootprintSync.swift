@@ -8,24 +8,25 @@ extension SupabaseService {
     public func fetchSessionProfiles(symbol: String, limit: Int = 30) async throws -> [SessionProfileSnapshot] {
         guard isConfigured else { return [] }
         let clean = symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let endpoint = "session_footprint_profiles?symbol=eq.\(clean)&order=session_date.desc&limit=\(limit)"
+        let safeLimit = max(1, limit)
+        let endpoint = "session_footprint_profiles?\(eqFilter("symbol", clean))&order=session_date.desc&limit=\(safeLimit)"
         
         let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performRequest(request)
         try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseSessionProfileRecord.self, from: data)
+        let records = try decodeArray(SupabaseSessionProfileRecord.self, from: data)
         return records.map { $0.toSnapshot() }
     }
     
     public func fetchNakedProfiles(symbol: String) async throws -> [SessionProfileSnapshot] {
         guard isConfigured else { return [] }
         let clean = symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let endpoint = "session_footprint_profiles?symbol=eq.\(clean)&is_naked=eq.true&order=session_date.desc"
+        let endpoint = "session_footprint_profiles?\(eqFilter("symbol", clean))&is_naked=eq.true&order=session_date.desc"
         
         let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await performRequest(request)
         try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseSessionProfileRecord.self, from: data)
+        let records = try decodeArray(SupabaseSessionProfileRecord.self, from: data)
         return records.map { $0.toSnapshot() }
     }
     
@@ -45,11 +46,12 @@ extension SupabaseService {
         ]
         
         let data = try JSONSerialization.data(withJSONObject: payload)
-        var request = try makeRequest(endpoint: "session_footprint_profiles?id=eq.\(id)", method: "PATCH")
+        let endpoint = "session_footprint_profiles?\(eqFilter("id", id))"
+        var request = try makeRequest(endpoint: endpoint, method: "PATCH")
         request.httpBody = data
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         
-        let (resData, response) = try await session.data(for: request)
-        try validateResponse(response, data: resData, endpoint: "session_footprint_profiles?id=eq.\(id)")
+        let (resData, response) = try await performRequest(request)
+        try validateResponse(response, data: resData, endpoint: endpoint)
     }
 }

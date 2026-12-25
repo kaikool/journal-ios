@@ -192,6 +192,9 @@ public struct PreTradeAnalysisSheet: View {
         .task {
             viewModel.onSymbolSelected(viewModel.selectedSymbol, dataStore: dataStore)
         }
+        .onDisappear {
+            viewModel.cancelAll()
+        }
     }
     
     // MARK: - Action CTA Card

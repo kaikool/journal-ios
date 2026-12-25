@@ -7,11 +7,7 @@ extension SupabaseService {
     
     public func fetchFolders() async throws -> [NotebookFolder] {
         guard isConfigured else { return [] }
-        let endpoint = "folders?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseFolderRecord.self, from: data)
+        let records = try await fetchPaginated(SupabaseFolderRecord.self, baseEndpoint: "folders", order: "id.asc")
         return records.map { $0.toFolder() }
     }
     
@@ -23,21 +19,14 @@ extension SupabaseService {
     
     public func deleteFolder(id: String) async throws {
         guard isConfigured else { return }
-        let endpoint = "folders?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "folders?\(eqFilter("id", id))")
     }
     
     // MARK: - Notebook Notes
     
     public func fetchNotes() async throws -> [NotebookNote] {
         guard isConfigured else { return [] }
-        let endpoint = "notes?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseNoteRecord.self, from: data)
+        let records = try await fetchPaginated(SupabaseNoteRecord.self, baseEndpoint: "notes", order: "id.asc")
         return records.map { $0.toNote() }
     }
     
@@ -49,21 +38,14 @@ extension SupabaseService {
     
     public func deleteNote(id: String) async throws {
         guard isConfigured else { return }
-        let endpoint = "notes?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "notes?\(eqFilter("id", id))")
     }
     
     // MARK: - Progress Rules (Routines)
     
     public func fetchProgressRules() async throws -> [ProgressRule] {
         guard isConfigured else { return [] }
-        let endpoint = "progress_rules?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseProgressRuleRecord.self, from: data)
+        let records = try await fetchPaginated(SupabaseProgressRuleRecord.self, baseEndpoint: "progress_rules", order: "id.asc")
         return records.map { $0.toRule() }
     }
     
@@ -77,11 +59,7 @@ extension SupabaseService {
     
     public func fetchProgressChecks() async throws -> [ProgressCheck] {
         guard isConfigured else { return [] }
-        let endpoint = "progress_checks?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseProgressCheckRecord.self, from: data)
+        let records = try await fetchPaginated(SupabaseProgressCheckRecord.self, baseEndpoint: "progress_checks", order: "id.asc")
         return records.map { $0.toCheck() }
     }
     
@@ -93,21 +71,14 @@ extension SupabaseService {
     
     public func deleteProgressCheck(id: String) async throws {
         guard isConfigured else { return }
-        let endpoint = "progress_checks?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "progress_checks?\(eqFilter("id", id))")
     }
     
     // MARK: - Missed Trades
     
     public func fetchMissedTrades() async throws -> [MissedTrade] {
         guard isConfigured else { return [] }
-        let endpoint = "missed_trades?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseMissedTradeRecord.self, from: data)
+        let records = try await fetchPaginated(SupabaseMissedTradeRecord.self, baseEndpoint: "missed_trades", order: "id.asc")
         return records.map { $0.toTrade() }
     }
     
@@ -119,9 +90,6 @@ extension SupabaseService {
     
     public func deleteMissedTrade(id: String) async throws {
         guard isConfigured else { return }
-        let endpoint = "missed_trades?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "missed_trades?\(eqFilter("id", id))")
     }
 }

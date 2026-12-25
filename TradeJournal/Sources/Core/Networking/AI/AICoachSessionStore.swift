@@ -20,6 +20,7 @@ public final class AICoachSessionStore: @unchecked Sendable {
     
     private var cache: [String: AICoachSessionData] = [:]
     private let lock = NSLock()
+    private let diskQueue = DispatchQueue(label: "com.tradejournal.aicoach.session-store", qos: .utility)
     private let diskUrl: URL = JSONDiskStore.appSupportFileURL(filename: "ai_coach_sessions.json")
     
     private init() {
@@ -48,26 +49,32 @@ public final class AICoachSessionStore: @unchecked Sendable {
         }
         
         let snapshot = cache
+        let url = diskUrl
+        diskQueue.async {
+            JSONDiskStore.save(snapshot, to: url)
+        }
         lock.unlock()
-        
-        JSONDiskStore.saveAsync(snapshot, to: diskUrl)
     }
     
     public func clear(key: String) {
         lock.lock()
         cache.removeValue(forKey: key)
         let snapshot = cache
+        let url = diskUrl
+        diskQueue.async {
+            JSONDiskStore.save(snapshot, to: url)
+        }
         lock.unlock()
-        
-        JSONDiskStore.saveAsync(snapshot, to: diskUrl)
     }
     
     public func clearAll() {
         lock.lock()
         cache.removeAll()
         let snapshot = cache
+        let url = diskUrl
+        diskQueue.async {
+            JSONDiskStore.save(snapshot, to: url)
+        }
         lock.unlock()
-        
-        JSONDiskStore.saveAsync(snapshot, to: diskUrl)
     }
 }

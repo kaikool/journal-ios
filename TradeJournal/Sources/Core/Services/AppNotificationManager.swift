@@ -116,6 +116,14 @@ public final class AppNotificationManager: NSObject, ObservableObject, @unchecke
                 AppLogger.warning("Failed to schedule daily notification (\(id)): \(err.localizedDescription)")
             }
         }
+        recordScheduledHistory(
+            id: id,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            categoryIdentifier: categoryIdentifier,
+            userInfo: userInfo
+        )
         #endif
     }
     
@@ -161,6 +169,14 @@ public final class AppNotificationManager: NSObject, ObservableObject, @unchecke
                 AppLogger.warning("Failed to schedule notification (\(id)): \(err.localizedDescription)")
             }
         }
+        recordScheduledHistory(
+            id: id,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            categoryIdentifier: categoryIdentifier,
+            userInfo: userInfo
+        )
         #endif
     }
     
@@ -209,7 +225,76 @@ public final class AppNotificationManager: NSObject, ObservableObject, @unchecke
                 AppLogger.warning("Failed to schedule notification (\(id)): \(err.localizedDescription)")
             }
         }
+        recordScheduledHistory(
+            id: id,
+            title: title,
+            subtitle: subtitle,
+            body: body,
+            categoryIdentifier: categoryIdentifier,
+            userInfo: userInfo
+        )
         #endif
+    }
+    
+    // MARK: - Coordinator History Hooks
+    
+    fileprivate static func flattenUserInfo(_ raw: [AnyHashable: Any]) -> [String: String] {
+        var result: [String: String] = [:]
+        for (key, value) in raw {
+            let keyString = String(describing: key)
+            if let stringValue = value as? String {
+                result[keyString] = stringValue
+            } else if let numberValue = value as? NSNumber {
+                result[keyString] = numberValue.stringValue
+            } else {
+                result[keyString] = String(describing: value)
+            }
+        }
+        return result
+    }
+    
+    private func recordScheduledHistory(
+        id: String,
+        title: String,
+        subtitle: String?,
+        body: String,
+        categoryIdentifier: String?,
+        userInfo: [AnyHashable: Any]
+    ) {
+        let flatUserInfo = Self.flattenUserInfo(userInfo)
+        let categoryId = categoryIdentifier
+        Task { @MainActor in
+            AppNotificationCoordinator.shared.recordScheduledNotification(
+                id: id,
+                categoryIdentifier: categoryId,
+                title: title,
+                subtitle: subtitle,
+                body: body,
+                userInfo: flatUserInfo
+            )
+        }
+    }
+    
+    private func recordDeliveredHistory(
+        id: String,
+        title: String,
+        subtitle: String?,
+        body: String,
+        categoryIdentifier: String?,
+        userInfo: [AnyHashable: Any]
+    ) {
+        let flatUserInfo = Self.flattenUserInfo(userInfo)
+        let categoryId = categoryIdentifier
+        Task { @MainActor in
+            AppNotificationCoordinator.shared.recordDeliveredNotification(
+                id: id,
+                categoryIdentifier: categoryId,
+                title: title,
+                subtitle: subtitle,
+                body: body,
+                userInfo: flatUserInfo
+            )
+        }
     }
     
     // MARK: - Maintenance & Badge Controls
@@ -282,6 +367,16 @@ extension AppNotificationManager: UNUserNotificationCenterDelegate {
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        let request = notification.request
+        let content = request.content
+        recordDeliveredHistory(
+            id: request.identifier,
+            title: content.title,
+            subtitle: content.subtitle,
+            body: content.body,
+            categoryIdentifier: content.categoryIdentifier.isEmpty ? nil : content.categoryIdentifier,
+            userInfo: content.userInfo
+        )
         completionHandler([.banner, .sound, .badge, .list])
     }
     
@@ -291,8 +386,24 @@ extension AppNotificationManager: UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let category = response.notification.request.content.categoryIdentifier
+        let request = response.notification.request
+        let content = request.content
+        let category = content.categoryIdentifier
+        let notificationId = request.identifier
+        let title = content.title
+        let subtitle = content.subtitle
+        let body = content.body
+        let flattenedUserInfo = Self.flattenUserInfo(content.userInfo)
+        let routineType = content.userInfo["type"] as? String
         Task { @MainActor in
+            AppNotificationCoordinator.shared.markNotificationRead(
+                id: notificationId,
+                categoryIdentifier: category.isEmpty ? nil : category,
+                title: title,
+                subtitle: subtitle,
+                body: body,
+                userInfo: flattenedUserInfo
+            )
             switch category {
             case "ECONOMIC_NEWS":
                 AppEnvironment.shared.selectedTab = .calendar
@@ -300,8 +411,7 @@ extension AppNotificationManager: UNUserNotificationCenterDelegate {
                 AppEnvironment.shared.selectedTab = .journal
                 AppEnvironment.shared.requestOpenTodayJournal = true
             case "PRE_SESSION_ROUTINE":
-                let type = response.notification.request.content.userInfo["type"] as? String
-                if type == "morning_routine" {
+                if routineType == "morning_routine" {
                     AppEnvironment.shared.selectedTab = .progress
                 } else {
                     AppEnvironment.shared.selectedTab = .calendar

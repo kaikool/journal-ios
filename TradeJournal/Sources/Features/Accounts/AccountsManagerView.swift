@@ -76,8 +76,8 @@ public struct AccountsManagerView: View {
     private var tradeCountMap: [String: Int] {
         var map: [String: Int] = [:]
         for t in dataStore.trades {
-            let clean = t.accountId.cleanAccountId
-            map[clean, default: 0] += 1
+            let resolved = dataStore.resolvedAccountId(for: t.accountId)
+            map[resolved, default: 0] += 1
         }
         return map
     }
@@ -93,7 +93,7 @@ public struct AccountsManagerView: View {
                         ForEach(filteredAccounts) { acc in
                             AccountCardView(
                                 account: acc,
-                                tradeCount: countMap[acc.id.cleanAccountId] ?? countMap[acc.id] ?? (dataStore.propAccount(for: acc)?.totalTrades ?? 0),
+                                tradeCount: countMap[acc.id] ?? (dataStore.propAccount(for: acc)?.totalTrades ?? 0),
                                 onEdit: { accountToEdit = acc },
                                 onDelete: {
                                     accountToDelete = acc

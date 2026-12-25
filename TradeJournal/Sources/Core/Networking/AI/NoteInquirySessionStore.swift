@@ -7,6 +7,7 @@ public final class NoteInquirySessionStore: @unchecked Sendable {
     
     private var memoryCache: [String: [AICoachMessage]] = [:]
     private let lock = NSLock()
+    private let diskQueue = DispatchQueue(label: "com.tradejournal.noteinquiry.session-store", qos: .utility)
     private let diskUrl: URL = JSONDiskStore.appSupportFileURL(directory: "NoteInquiries", filename: "sessions.json")
     
     private init() {
@@ -25,17 +26,21 @@ public final class NoteInquirySessionStore: @unchecked Sendable {
         lock.lock()
         memoryCache[noteId] = messages
         let snapshot = memoryCache
+        let url = diskUrl
+        diskQueue.async {
+            JSONDiskStore.save(snapshot, to: url)
+        }
         lock.unlock()
-        
-        JSONDiskStore.saveAsync(snapshot, to: diskUrl, priority: .background)
     }
     
     public func clear(noteId: String) {
         lock.lock()
         memoryCache.removeValue(forKey: noteId)
         let snapshot = memoryCache
+        let url = diskUrl
+        diskQueue.async {
+            JSONDiskStore.save(snapshot, to: url)
+        }
         lock.unlock()
-        
-        JSONDiskStore.saveAsync(snapshot, to: diskUrl, priority: .background)
     }
 }

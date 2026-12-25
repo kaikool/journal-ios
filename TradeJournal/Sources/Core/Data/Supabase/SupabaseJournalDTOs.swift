@@ -7,11 +7,13 @@ public struct SupabasePlaybookRecord: Codable {
     public let description: String
     public let rulesJson: String
     public let createdAt: String
+    public let updatedAt: String?
     
     private enum CodingKeys: String, CodingKey {
         case id, name, description
         case rulesJson = "rules_json"
         case createdAt = "created_at"
+        case updatedAt = "updated_at"
     }
     
     public init(playbook: Playbook) {
@@ -20,6 +22,7 @@ public struct SupabasePlaybookRecord: Codable {
         self.description = playbook.description
         self.rulesJson = (try? String(data: JSONEncoder().encode(playbook.rules), encoding: .utf8)) ?? "[]"
         self.createdAt = Formatters.iso8601String(from: playbook.createdAt, fractionalSeconds: false)
+        self.updatedAt = Formatters.iso8601String(from: playbook.updatedAt)
     }
     
     public init(from decoder: Decoder) throws {
@@ -35,18 +38,20 @@ public struct SupabasePlaybookRecord: Codable {
             self.rulesJson = "[]"
         }
         self.createdAt = c.decodeString(forKeys: ["created_at", "createdAt"]) ?? JournalIds.nowIso()
+        self.updatedAt = c.decodeString(forKeys: ["updated_at", "updatedAt"])
     }
     
     public func toPlaybook() -> Playbook {
         let parsedRules = (try? JSONDecoder().decode([String].self, from: Data(rulesJson.utf8))) ?? []
         let parsedCreated = FlexibleDateParser.parse(createdAt) ?? Date()
+        let parsedUpdated = FlexibleDateParser.parse(updatedAt) ?? parsedCreated
         return Playbook(
             id: id,
             name: name,
             description: description,
             rules: parsedRules,
             createdAt: parsedCreated,
-            updatedAt: parsedCreated
+            updatedAt: parsedUpdated
         )
     }
 }
@@ -98,7 +103,8 @@ public struct SupabaseAttachmentRecord: Codable {
     public let createdAt: String?
     
     private enum CodingKeys: String, CodingKey {
-        case id, name, mime, size, status
+        case id, name, mime, status
+        case size = "byte_size"
         case ownerType = "owner_type"
         case ownerId = "owner_id"
         case storagePath = "storage_path"
@@ -124,7 +130,7 @@ public struct SupabaseAttachmentRecord: Codable {
         self.ownerId = c.decodeString(forKeys: ["owner_id", "ownerId"]) ?? ""
         self.name = c.decodeString(forKeys: ["name"]) ?? "Attachment"
         self.mime = c.decodeString(forKeys: ["mime"]) ?? "image/png"
-        self.size = c.decodeInt(forKeys: ["size"]) ?? 0
+        self.size = c.decodeInt(forKeys: ["size", "byte_size", "byteSize"]) ?? 0
         self.storagePath = c.decodeString(forKeys: ["storage_path", "storagePath"]) ?? ""
         self.status = c.decodeString(forKeys: ["status"]) ?? "ready"
         self.createdAt = c.decodeString(forKeys: ["created_at", "createdAt"])
@@ -257,12 +263,14 @@ public struct SupabaseProgressRuleRecord: Codable {
     public let weekdaysJson: String
     public let createdAt: String
     public let archivedAt: String?
+    public let updatedAt: String?
     
     private enum CodingKeys: String, CodingKey {
         case id, title, stage
         case weekdaysJson = "weekdays_json"
         case createdAt = "created_at"
         case archivedAt = "archived_at"
+        case updatedAt = "updated_at"
     }
     
     public init(rule: ProgressRule) {
@@ -272,6 +280,7 @@ public struct SupabaseProgressRuleRecord: Codable {
         self.weekdaysJson = rule.weekdaysJson
         self.createdAt = rule.createdAt
         self.archivedAt = rule.archivedAt
+        self.updatedAt = rule.updatedAt
     }
     
     public init(from decoder: Decoder) throws {
@@ -282,6 +291,7 @@ public struct SupabaseProgressRuleRecord: Codable {
         self.weekdaysJson = c.decodeString(forKeys: ["weekdays_json", "weekdaysJson"]) ?? "[1,2,3,4,5]"
         self.createdAt = c.decodeString(forKeys: ["created_at", "createdAt"]) ?? JournalIds.nowIso()
         self.archivedAt = c.decodeString(forKeys: ["archived_at", "archivedAt"])
+        self.updatedAt = c.decodeString(forKeys: ["updated_at", "updatedAt"])
     }
     
     public func toRule() -> ProgressRule {
@@ -291,7 +301,8 @@ public struct SupabaseProgressRuleRecord: Codable {
             stage: stage,
             weekdaysJson: weekdaysJson,
             createdAt: createdAt,
-            archivedAt: archivedAt
+            archivedAt: archivedAt,
+            updatedAt: updatedAt
         )
     }
 }
@@ -302,10 +313,12 @@ public struct SupabaseProgressCheckRecord: Codable {
     public let ruleId: String
     public let date: String
     public let done: Bool
+    public let updatedAt: String?
     
     private enum CodingKeys: String, CodingKey {
         case id, date, done
         case ruleId = "rule_id"
+        case updatedAt = "updated_at"
     }
     
     public init(check: ProgressCheck) {
@@ -313,6 +326,7 @@ public struct SupabaseProgressCheckRecord: Codable {
         self.ruleId = check.ruleId
         self.date = check.date
         self.done = check.done
+        self.updatedAt = check.updatedAt
     }
     
     public init(from decoder: Decoder) throws {
@@ -321,6 +335,7 @@ public struct SupabaseProgressCheckRecord: Codable {
         self.ruleId = c.decodeString(forKeys: ["rule_id", "ruleId"]) ?? ""
         self.date = c.decodeString(forKeys: ["date"]) ?? ""
         self.done = c.decodeBool(forKeys: ["done"]) ?? false
+        self.updatedAt = c.decodeString(forKeys: ["updated_at", "updatedAt"])
     }
     
     public func toCheck() -> ProgressCheck {
@@ -328,7 +343,8 @@ public struct SupabaseProgressCheckRecord: Codable {
             id: id,
             ruleId: ruleId,
             date: date,
-            done: done
+            done: done,
+            updatedAt: updatedAt
         )
     }
 }

@@ -3,6 +3,26 @@ import Foundation
 // MARK: - MarketDataService OANDA v20 & Binance Provider Implementations
 extension MarketDataService {
     
+    // MARK: - 0. Effective OANDA Credentials
+    internal func effectiveOandaCredentials(config: MarketConnectionConfig) -> (apiKey: String, accountId: String)? {
+        func clean(_ value: String?) -> String {
+            (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let apiKeyCandidates = [
+            clean(config.oandaApiKey),
+            clean(KeychainManager.get(forKey: "oanda_api_key")),
+            clean(AppSecretsLoader.loadSecret(named: "OANDA_API_KEY"))
+        ]
+        guard let apiKey = apiKeyCandidates.first(where: { !$0.isEmpty }) else { return nil }
+        let accountCandidates = [
+            clean(config.oandaAccountId),
+            clean(AppSettingsStore.shared.oandaAccountId),
+            clean(AppSecretsLoader.loadSecret(named: "OANDA_ACCOUNT_ID"))
+        ]
+        let accountId = accountCandidates.first(where: { !$0.isEmpty }) ?? ""
+        return (apiKey, accountId)
+    }
+
     // MARK: - 1. Symbol Normalization (Ported 1:1 from `market-normalize.ts`)
     public func normalizeMarketSymbol(symbol: String, provider: String) -> String {
         guard !symbol.isEmpty else { return "" }
@@ -101,23 +121,39 @@ extension MarketDataService {
     }
     
     // MARK: - 2. Binance Public Spot Candlesticks (No API Key Required)
-    public func fetchBinanceBars(
-        symbol: String,
-        interval: String = "15m",
-        startTimeMs: Int64? = nil,
-        endTimeMs: Int64? = nil,
-        limit: Int = 1000
+    private func binanceIntervalMilliseconds(_ interval: String) -> Int64? {
+        let trimmed = interval.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let unit = trimmed.last, let amount = Int64(trimmed.dropLast()), amount > 0 else {
+            return nil
+        }
+        switch unit {
+        case "s": return amount * 1_000
+        case "m": return amount * 60_000
+        case "h": return amount * 3_600_000
+        case "d": return amount * 86_400_000
+        case "w": return amount * 7 * 86_400_000
+        case "M": return amount * 30 * 86_400_000
+        default: return nil
+        }
+    }
+
+    private func fetchBinancePage(
+        normalizedSymbol: String,
+        interval: String,
+        startTimeMs: Int64?,
+        endTimeMs: Int64?,
+        limit: Int
     ) async throws -> [MarketBar] {
-        let normalized = normalizeMarketSymbol(symbol: symbol, provider: "binance")
-        
+        let pageLimit = min(max(limit, 1), 1000)
         var lastError: Error?
+
         for baseUrl in binanceBaseUrls {
             guard var components = URLComponents(string: "\(baseUrl)/api/v3/klines") else { continue }
             
             var queryItems: [URLQueryItem] = [
-                URLQueryItem(name: "symbol", value: normalized),
+                URLQueryItem(name: "symbol", value: normalizedSymbol),
                 URLQueryItem(name: "interval", value: interval),
-                URLQueryItem(name: "limit", value: String(min(limit, 1000)))
+                URLQueryItem(name: "limit", value: String(pageLimit))
             ]
             
             if let s = startTimeMs {
@@ -138,12 +174,16 @@ extension MarketDataService {
             do {
                 let (data, response) = try await session.data(for: request)
                 guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                    lastError = NSError(domain: "BinanceAPI", code: status, userInfo: [NSLocalizedDescriptionKey: "Binance returned status \(status)"])
                     continue
                 }
                 
-                guard let rawArray = try JSONSerialization.jsonObject(with: data) as? [[Any]], !rawArray.isEmpty else {
+                guard let rawArray = try JSONSerialization.jsonObject(with: data) as? [[Any]] else {
+                    lastError = NSError(domain: "BinanceAPI", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid Binance klines response"])
                     continue
                 }
+                if rawArray.isEmpty { return [] }
                 
                 var bars: [MarketBar] = []
                 for item in rawArray {
@@ -176,9 +216,7 @@ extension MarketDataService {
                     ))
                 }
                 
-                if !bars.isEmpty {
-                    return validateBars(bars)
-                }
+                return validateBars(bars)
             } catch {
                 lastError = error
             }
@@ -190,6 +228,92 @@ extension MarketDataService {
         return []
     }
     
+    public func fetchBinanceBars(
+        symbol: String,
+        interval: String = "15m",
+        startTimeMs: Int64? = nil,
+        endTimeMs: Int64? = nil,
+        limit: Int = 1000
+    ) async throws -> [MarketBar] {
+        let normalized = normalizeMarketSymbol(symbol: symbol, provider: "binance")
+
+        // Single-request path: no explicit range and requested count fits Binance's 1000-bar cap.
+        if startTimeMs == nil && limit <= 1000 {
+            return try await fetchBinancePage(
+                normalizedSymbol: normalized,
+                interval: interval,
+                startTimeMs: nil,
+                endTimeMs: endTimeMs,
+                limit: limit
+            )
+        }
+
+        let intervalMs = binanceIntervalMilliseconds(interval)
+        let maxPages = 40
+        let maxBars = 40_000
+        let isRecentDerivedRequest = (startTimeMs == nil && limit > 1000)
+
+        var effectiveStart = startTimeMs
+        let effectiveEnd: Int64?
+        if isRecentDerivedRequest {
+            let stepMs = intervalMs ?? 60_000
+            let end = endTimeMs ?? Int64(Date().timeIntervalSince1970 * 1000)
+            effectiveStart = end - (stepMs * Int64(limit + 10))
+            effectiveEnd = end
+        } else {
+            effectiveEnd = endTimeMs
+        }
+
+        if let s = effectiveStart, let e = effectiveEnd, let stepMs = intervalMs, stepMs > 0, e > s {
+            let maxSpan = stepMs * Int64(maxBars + 100)
+            if e - s > maxSpan {
+                effectiveStart = e - maxSpan
+            }
+        }
+
+        var collected: [MarketBar] = []
+        var cursorStart = effectiveStart
+        var pages = 0
+
+        while pages < maxPages && collected.count < maxBars {
+            if Task.isCancelled { throw CancellationError() }
+            if let e = effectiveEnd, let c = cursorStart, c > e { break }
+
+            let page: [MarketBar]
+            do {
+                page = try await fetchBinancePage(
+                    normalizedSymbol: normalized,
+                    interval: interval,
+                    startTimeMs: cursorStart,
+                    endTimeMs: effectiveEnd,
+                    limit: 1000
+                )
+            } catch {
+                if collected.isEmpty { throw error }
+                break
+            }
+
+            guard !page.isEmpty else { break }
+            collected.append(contentsOf: page)
+            pages += 1
+
+            guard let lastTimestamp = page.last?.timestamp else { break }
+            if page.count < 1000 { break }
+
+            let nextCursor = lastTimestamp + 1
+            if let e = effectiveEnd, nextCursor > e { break }
+            if let c = cursorStart, nextCursor <= c { break }
+            cursorStart = nextCursor
+        }
+
+        let valid = validateBars(collected)
+        let capped = valid.count > maxBars ? Array(valid.suffix(maxBars)) : valid
+        if isRecentDerivedRequest && capped.count > limit {
+            return Array(capped.suffix(limit))
+        }
+        return capped
+    }
+
     // MARK: - 3. OANDA v20 Midpoint Candlesticks
     public func fetchOandaBars(
         symbol: String,

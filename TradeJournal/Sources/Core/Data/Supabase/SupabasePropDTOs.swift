@@ -12,7 +12,9 @@ public struct SupabaseAccountRecord: Codable {
     public let autoSync: Bool
     public let lastSyncAt: String?
     public let archivedAt: String?
+    public let visibleInJournal: Bool?
     public let createdAt: String
+    public let updatedAt: String?
     
     private enum CodingKeys: String, CodingKey {
         case id, name, broker, kind, currency
@@ -21,7 +23,9 @@ public struct SupabaseAccountRecord: Codable {
         case autoSync = "auto_sync"
         case lastSyncAt = "last_sync_at"
         case archivedAt = "archived_at"
+        case visibleInJournal = "visible_in_journal"
         case createdAt = "created_at"
+        case updatedAt = "updated_at"
     }
     
     public init(account: Account) {
@@ -35,7 +39,9 @@ public struct SupabaseAccountRecord: Codable {
         self.autoSync = account.autoSync
         self.lastSyncAt = account.lastSyncAt.map { Formatters.iso8601String(from: $0, fractionalSeconds: false) }
         self.archivedAt = account.archivedAt.map { Formatters.iso8601String(from: $0, fractionalSeconds: false) }
+        self.visibleInJournal = account.visibleInJournal
         self.createdAt = Formatters.iso8601String(from: account.createdAt, fractionalSeconds: false)
+        self.updatedAt = account.updatedAt.map { Formatters.iso8601String(from: $0) }
     }
     
     /// Balances are encoded as exact decimal strings (see `SupabaseTradeRecord.encode`).
@@ -51,7 +57,9 @@ public struct SupabaseAccountRecord: Codable {
         try c.encode(autoSync, forKey: .autoSync)
         try c.encode(lastSyncAt, forKey: .lastSyncAt)
         try c.encode(archivedAt, forKey: .archivedAt)
+        try c.encode(visibleInJournal, forKey: .visibleInJournal)
         try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
     }
     
     public init(from decoder: Decoder) throws {
@@ -66,13 +74,16 @@ public struct SupabaseAccountRecord: Codable {
         self.autoSync = c.decodeBool(forKeys: ["auto_sync", "autoSync"]) ?? false
         self.lastSyncAt = c.decodeString(forKeys: ["last_sync_at", "lastSyncAt"])
         self.archivedAt = c.decodeString(forKeys: ["archived_at", "archivedAt"])
+        self.visibleInJournal = c.decodeBool(forKeys: ["visible_in_journal", "visibleInJournal"])
         self.createdAt = c.decodeString(forKeys: ["created_at", "createdAt"]) ?? JournalIds.nowIso()
+        self.updatedAt = c.decodeString(forKeys: ["updated_at", "updatedAt"])
     }
     
     public func toAccount() -> Account {
         let parsedLastSync = FlexibleDateParser.parse(lastSyncAt)
         let parsedArchived = FlexibleDateParser.parse(archivedAt)
         let parsedCreated = FlexibleDateParser.parse(createdAt) ?? Date()
+        let parsedUpdated = FlexibleDateParser.parse(updatedAt)
         
         return Account(
             id: id,
@@ -85,7 +96,9 @@ public struct SupabaseAccountRecord: Codable {
             autoSync: autoSync,
             lastSyncAt: parsedLastSync,
             archivedAt: parsedArchived,
-            createdAt: parsedCreated
+            visibleInJournal: visibleInJournal,
+            createdAt: parsedCreated,
+            updatedAt: parsedUpdated
         )
     }
 }

@@ -1,6 +1,5 @@
 import Foundation
 import Combine
-import Combine
 
 // MARK: - Forex Factory News Impact
 public enum ForexFactoryImpact: String, Codable, Sendable, CaseIterable, Identifiable {
@@ -54,10 +53,7 @@ public struct ForexFactoryEvent: Identifiable, Codable, Equatable, Sendable {
     public func matches(dateKey: String, timeZone: TimeZone) -> Bool {
         if dateKey == self.dateKey { return true }
         if let d = self.date {
-            ForexFactoryEvent.fastUtcFormatter.timeZone = timeZone
-            let match = ForexFactoryEvent.fastUtcFormatter.string(from: d) == dateKey
-            ForexFactoryEvent.fastUtcFormatter.timeZone = TimeZone(secondsFromGMT: 0)
-            return match
+            return ForexFactoryEvent.dateKey(for: d, timeZone: timeZone) == dateKey
         }
         return dateStr.hasPrefix(dateKey)
     }
@@ -90,6 +86,20 @@ public struct ForexFactoryEvent: Identifiable, Codable, Equatable, Sendable {
         return f
     }()
     
+    private static func dateKey(for date: Date, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let year = components.year, let month = components.month, let day = components.day else {
+            return ""
+        }
+        return String(format: "%04d-%02d-%02d", year, month, day)
+    }
+
+    private static func utcDateKey(for date: Date) -> String {
+        dateKey(for: date, timeZone: TimeZone(secondsFromGMT: 0) ?? .current)
+    }
+
     public static func parseDateFast(_ str: String) -> Date? {
         if let d = fastIsoFormatter.date(from: str) { return d }
         if let d = fastIsoFormatterStd.date(from: str) { return d }
@@ -109,7 +119,7 @@ public struct ForexFactoryEvent: Identifiable, Codable, Equatable, Sendable {
         let parsed = Self.parseDateFast(rawDate)
         self.date = parsed
         if let d = parsed {
-            self.dateKey = Self.fastUtcFormatter.string(from: d)
+            self.dateKey = Self.utcDateKey(for: d)
         } else if rawDate.count >= 10 {
             self.dateKey = String(rawDate.prefix(10))
         } else {
@@ -145,7 +155,7 @@ public struct ForexFactoryEvent: Identifiable, Codable, Equatable, Sendable {
         let parsed = Self.parseDateFast(dateStr)
         self.date = parsed
         if let d = parsed {
-            self.dateKey = Self.fastUtcFormatter.string(from: d)
+            self.dateKey = Self.utcDateKey(for: d)
         } else if dateStr.count >= 10 {
             self.dateKey = String(dateStr.prefix(10))
         } else {
@@ -165,6 +175,8 @@ public final class ForexFactoryService: ObservableObject, ForexFactoryProviding 
     private let cacheKey = "forex_factory_usd_events_v2"
     private let lastFetchedKey = "forex_factory_last_fetched_v2"
     private let cacheTTL: TimeInterval = 4 * 3600 // 4 hours
+    private let failureRetryCooldown: TimeInterval = 5 * 60 // 5 minutes
+    private var lastFailureAt: Date? = nil
     
     @Published public private(set) var usdEvents: [ForexFactoryEvent] = []
     @Published public private(set) var isLoading: Bool = false
@@ -224,8 +236,13 @@ public final class ForexFactoryService: ObservableObject, ForexFactoryProviding 
     
     // MARK: - Public Fetch Methods
     public func fetchEventsIfNeeded(force: Bool = false) async {
-        if !force, let last = lastUpdated, Date().timeIntervalSince(last) < cacheTTL, !usdEvents.isEmpty {
-            return
+        if !force {
+            if let last = lastUpdated, Date().timeIntervalSince(last) < cacheTTL, !usdEvents.isEmpty {
+                return
+            }
+            if let lastFailureAt, Date().timeIntervalSince(lastFailureAt) < failureRetryCooldown {
+                return
+            }
         }
         await fetchEvents()
     }
@@ -238,6 +255,7 @@ public final class ForexFactoryService: ObservableObject, ForexFactoryProviding 
         do {
             let freshEvents = try await downloadUsdEvents()
             self.mergeEvents(freshEvents)
+            self.lastFailureAt = nil
             saveToCache()
             self.isLoading = false
             AppLogger.info("Forex Factory USD calendar refreshed: \(freshEvents.count) fresh events merged into archive (total: \(usdEvents.count)).")
@@ -250,8 +268,9 @@ public final class ForexFactoryService: ObservableObject, ForexFactoryProviding 
             }
         } catch {
             self.isLoading = false
+            self.lastFailureAt = Date()
             self.errorMessage = error.localizedDescription
-            AppLogger.warning("Forex Factory calendar fetch failed: \(error.localizedDescription)")
+            AppLogger.warning("Forex Factory calendar fetch failed: \(error.localizedDescription). Keeping cached events (if any) without extending TTL.")
         }
     }
     
@@ -341,11 +360,8 @@ public final class ForexFactoryService: ObservableObject, ForexFactoryProviding 
                         (a.date ?? Date.distantPast) < (b.date ?? Date.distantPast)
                     }
                 } else if http.statusCode == 429 {
-                    // Rate limited - gracefully fall back to cache
-                    if !usdEvents.isEmpty {
-                        return usdEvents
-                    }
-                    return []
+                    lastError = NSError(domain: "ForexFactory", code: 429, userInfo: [NSLocalizedDescriptionKey: "Rate limited by Forex Factory (HTTP 429). Using cached calendar until cooldown ends."])
+                    break
                 } else {
                     lastError = NSError(domain: "ForexFactory", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "Server returned status \(http.statusCode)"])
                 }
@@ -354,10 +370,6 @@ public final class ForexFactoryService: ObservableObject, ForexFactoryProviding 
             }
         }
         
-        // If we have cached events, gracefully return them instead of failing completely
-        if !usdEvents.isEmpty {
-            return usdEvents
-        }
         throw lastError
     }
 }

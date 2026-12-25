@@ -29,42 +29,24 @@ public struct DailyJournalDetailView: View {
     @State internal var autoSaveTask: Task<Void, Never>? = nil
     @State internal var hasPendingChanges: Bool = false
 
-    internal static let detailIsoFormatter: DateFormatter = {
+    internal func makeDateFormatter(_ format: String, locale: Locale = Locale(identifier: "en_US_POSIX")) -> DateFormatter {
         let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
+        f.dateFormat = format
+        f.locale = locale
+        f.timeZone = env.currentTimeZone
         return f
-    }()
-
-    internal static let detailTimeFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f
-    }()
-
-    internal static let detailLongDateFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "EEEE, dd MMMM yyyy"
-        f.locale = Locale(identifier: "en_US")
-        return f
-    }()
-
-    internal static let navTitleFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "EEE, MMM d, yyyy"
-        f.locale = Locale(identifier: "en_US")
-        return f
-    }()
+    }
 
     private var formattedNavTitle: String {
-        if let d = Self.detailIsoFormatter.date(from: date) {
-            return Self.navTitleFormatter.string(from: d)
+        let parser = makeDateFormatter("yyyy-MM-dd")
+        if let d = parser.date(from: date) {
+            return makeDateFormatter("EEE, MMM d, yyyy", locale: Locale(identifier: "en_US")).string(from: d)
         }
         return "Journal · \(date)"
     }
     
     internal var dayTrades: [Trade] {
-        Self.detailIsoFormatter.timeZone = env.currentTimeZone
-        let isoFormatter = Self.detailIsoFormatter
+        let isoFormatter = makeDateFormatter("yyyy-MM-dd")
         
         return dataStore.filteredTrades.filter { t in
             let closeKey = t.closedAt.map { isoFormatter.string(from: $0) }
@@ -80,8 +62,7 @@ public struct DailyJournalDetailView: View {
     internal var intradayPoints: [(timeStr: String, cumPnl: Decimal)] {
         var points: [(timeStr: String, cumPnl: Decimal)] = []
         var running: Decimal = 0
-        Self.detailTimeFormatter.timeZone = env.currentTimeZone
-        let timeFormatter = Self.detailTimeFormatter
+        let timeFormatter = makeDateFormatter("HH:mm")
         
         let closed = dayTrades.compactMap { trade -> (Date, Decimal)? in
             guard let close = trade.closedAt else { return nil }

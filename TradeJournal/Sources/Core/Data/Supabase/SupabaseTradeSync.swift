@@ -5,11 +5,7 @@ extension SupabaseService {
     
     public func fetchAccounts() async throws -> [Account] {
         guard isConfigured else { return [] }
-        let endpoint = "accounts?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabaseAccountRecord.self, from: data)
+        let records = try await fetchPaginated(SupabaseAccountRecord.self, baseEndpoint: "accounts", order: "id.asc")
         return records.map { $0.toAccount() }
     }
     
@@ -21,38 +17,27 @@ extension SupabaseService {
 
     public func deleteAccount(id: String) async throws {
         guard isConfigured else { return }
-        _ = try? await session.data(for: try makeRequest(endpoint: "prop_entries?account_id=eq.\(id)", method: "DELETE"))
-        _ = try? await session.data(for: try makeRequest(endpoint: "prop_accounts?journal_account_id=eq.\(id)", method: "DELETE"))
-        _ = try? await session.data(for: try makeRequest(endpoint: "trade_rule_checks?account_id=eq.\(id)", method: "DELETE"))
-        _ = try? await session.data(for: try makeRequest(endpoint: "trade_excursions?account_id=eq.\(id)", method: "DELETE"))
-        _ = try? await session.data(for: try makeRequest(endpoint: "trades?account_id=eq.\(id)", method: "DELETE"))
-        _ = try? await session.data(for: try makeRequest(endpoint: "executions?account_id=eq.\(id)", method: "DELETE"))
-        
-        let endpoint = "accounts?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        // Delete dependent rows before the account; propagate every child error so no orphans remain.
+        try await deleteRows(endpoint: "prop_entries?\(eqFilter("account_id", id))")
+        try await deleteRows(endpoint: "prop_accounts?\(eqFilter("journal_account_id", id))")
+        try await deleteOptionalAuditRows(endpoint: "prop_audit?\(eqFilter("entity_id", id))")
+        try await deleteRows(endpoint: "trade_rule_checks?\(eqFilter("account_id", id))")
+        try await deleteRows(endpoint: "trade_excursions?\(eqFilter("account_id", id))")
+        try await deleteRows(endpoint: "trades?\(eqFilter("account_id", id))")
+        try await deleteRows(endpoint: "executions?\(eqFilter("account_id", id))")
+        try await deleteRows(endpoint: "accounts?\(eqFilter("id", id))")
     }
     
     public func fetchExecutions(accountId: String? = nil) async throws -> [Execution] {
         guard isConfigured else { return [] }
-        var allExecs: [Execution] = []
-        let batchSize = 1000
-        var offset = 0
-        
-        while true {
-            let base = (accountId?.isEmpty == false) ? "executions?account_id=eq.\(accountId ?? "")&select=*" : "executions?select=*"
-            let endpoint = "\(base)&limit=\(batchSize)&offset=\(offset)&order=executed_at.asc"
-            let request = try makeRequest(endpoint: endpoint)
-            let (data, response) = try await session.data(for: request)
-            try validateResponse(response, data: data, endpoint: endpoint)
-            let records = decodeArray(SupabaseExecutionRecord.self, from: data)
-            if records.isEmpty { break }
-            allExecs.append(contentsOf: records.map { $0.toExecution() })
-            if records.count < batchSize { break }
-            offset += records.count
+        let base: String
+        if let accountId, !accountId.isEmpty {
+            base = "executions?\(eqFilter("account_id", accountId))"
+        } else {
+            base = "executions"
         }
-        return allExecs
+        let records = try await fetchPaginated(SupabaseExecutionRecord.self, baseEndpoint: base, order: "executed_at.asc,id.asc")
+        return records.map { $0.toExecution() }
     }
     
     public func upsertExecutions(_ items: [Execution]) async throws {
@@ -63,23 +48,14 @@ extension SupabaseService {
     
     public func fetchTrades(accountId: String? = nil) async throws -> [Trade] {
         guard isConfigured else { return [] }
-        var allTrades: [Trade] = []
-        let batchSize = 1000
-        var offset = 0
-        
-        while true {
-            let base = (accountId?.isEmpty == false) ? "trades?account_id=eq.\(accountId ?? "")&select=*" : "trades?select=*"
-            let endpoint = "\(base)&limit=\(batchSize)&offset=\(offset)&order=opened_at.asc"
-            let request = try makeRequest(endpoint: endpoint)
-            let (data, response) = try await session.data(for: request)
-            try validateResponse(response, data: data, endpoint: endpoint)
-            let records = decodeArray(SupabaseTradeRecord.self, from: data)
-            if records.isEmpty { break }
-            allTrades.append(contentsOf: records.map { $0.toTrade() })
-            if records.count < batchSize { break }
-            offset += records.count
+        let base: String
+        if let accountId, !accountId.isEmpty {
+            base = "trades?\(eqFilter("account_id", accountId))"
+        } else {
+            base = "trades"
         }
-        return allTrades
+        let records = try await fetchPaginated(SupabaseTradeRecord.self, baseEndpoint: base, order: "opened_at.asc,key.asc")
+        return records.map { $0.toTrade() }
     }
 
     public func upsertTrades(_ items: [Trade]) async throws {
@@ -88,23 +64,27 @@ extension SupabaseService {
         try await upsertBatches(endpoint: "trades", items: dtos)
     }
 
-    public func deleteTrade(key: String) async throws {
+    public func deleteExecutions(ids: [String]) async throws {
+        guard isConfigured, !ids.isEmpty else { return }
+        let batchSize = 200
+        for start in stride(from: 0, to: ids.count, by: batchSize) {
+            let chunk = Array(ids[start..<min(start + batchSize, ids.count)])
+            let endpoint = "executions?\(inFilter("id", chunk))"
+            try await deleteRows(endpoint: endpoint)
+        }
+    }
+
+    public func deleteTrade(key: String, executionIds: [String] = []) async throws {
         guard isConfigured else { return }
-        _ = try? await session.data(for: try makeRequest(endpoint: "trade_rule_checks?trade_key=eq.\(key)", method: "DELETE"))
-        _ = try? await session.data(for: try makeRequest(endpoint: "trade_excursions?trade_key=eq.\(key)", method: "DELETE"))
-        let endpoint = "trades?key=eq.\(key)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "trade_rule_checks?\(eqFilter("trade_key", key))")
+        try await deleteRows(endpoint: "trade_excursions?\(eqFilter("trade_key", key))")
+        try await deleteExecutions(ids: executionIds)
+        try await deleteRows(endpoint: "trades?\(eqFilter("key", key))")
     }
 
     public func fetchPlaybooks() async throws -> [Playbook] {
         guard isConfigured else { return [] }
-        let endpoint = "playbooks?select=*"
-        let request = try makeRequest(endpoint: endpoint)
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
-        let records = decodeArray(SupabasePlaybookRecord.self, from: data)
+        let records = try await fetchPaginated(SupabasePlaybookRecord.self, baseEndpoint: "playbooks", order: "id.asc")
         return records.map { $0.toPlaybook() }
     }
 
@@ -117,20 +97,14 @@ extension SupabaseService {
     public func deletePlaybook(id: String) async throws {
         guard isConfigured else { return }
         // 1. Delete associated trade rule checks first to prevent foreign key errors
-        let rkEndpoint = "trade_rule_checks?playbook_id=eq.\(id)"
-        if let req = try? makeRequest(endpoint: rkEndpoint, method: "DELETE") {
-            _ = try? await session.data(for: req)
-        }
+        try await deleteRows(endpoint: "trade_rule_checks?\(eqFilter("playbook_id", id))")
         // 2. Clear playbook_id in trades so foreign key constraint is satisfied
-        let trEndpoint = "trades?playbook_id=eq.\(id)"
+        let trEndpoint = "trades?\(eqFilter("playbook_id", id))"
         let patchData = "{\"playbook_id\":null}".data(using: .utf8)
-        if let req = try? makeRequest(endpoint: trEndpoint, method: "PATCH", body: patchData) {
-            _ = try? await session.data(for: req)
-        }
+        let patchRequest = try makeRequest(endpoint: trEndpoint, method: "PATCH", body: patchData)
+        let (patchResponseData, patchResponse) = try await performRequest(patchRequest)
+        try validateResponse(patchResponse, data: patchResponseData, endpoint: trEndpoint)
         // 3. Delete playbook record
-        let endpoint = "playbooks?id=eq.\(id)"
-        let request = try makeRequest(endpoint: endpoint, method: "DELETE")
-        let (data, response) = try await session.data(for: request)
-        try validateResponse(response, data: data, endpoint: endpoint)
+        try await deleteRows(endpoint: "playbooks?\(eqFilter("id", id))")
     }
 }

@@ -2,6 +2,8 @@ import Foundation
 import SwiftUI
 
 public enum Formatters {
+    private static let formatterLock = NSRecursiveLock()
+
     private static let currencyFormatter: NumberFormatter = {
         let f = NumberFormatter()
         f.numberStyle = .currency
@@ -41,13 +43,70 @@ public enum Formatters {
     /// Formats decimal numbers for text input fields, stripping floating point precision artifacts and trailing zeros.
     public static func formatDecimalInput(_ value: Decimal?, maxDecimals: Int = 5) -> String {
         guard let v = value else { return "" }
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         inputNumberFormatter.maximumFractionDigits = maxDecimals
         return inputNumberFormatter.string(from: v as NSDecimalNumber) ?? "\(v)"
+    }
+
+    /// Parses user-entered decimal text, accepting both `1,234.56` and `1.234,56` / `1,5` styles.
+    public static func parseDecimal(_ raw: String) -> Decimal? {
+        var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\u{00A0}", with: "")
+            .replacingOccurrences(of: " ", with: "")
+        guard !clean.isEmpty else { return nil }
+
+        var negative = false
+        if clean.hasPrefix("(") && clean.hasSuffix(")") {
+            negative = true
+            clean = String(clean.dropFirst().dropLast())
+        }
+        if clean.hasPrefix("-") {
+            negative = true
+            clean = String(clean.dropFirst())
+        } else if clean.hasPrefix("+") {
+            clean = String(clean.dropFirst())
+        }
+        clean = String(clean.filter { $0.isNumber || $0 == "." || $0 == "," })
+        guard !clean.isEmpty else { return nil }
+
+        let dotCount = clean.filter { $0 == "." }.count
+        let commaCount = clean.filter { $0 == "," }.count
+        var normalized = clean
+        if dotCount > 0 && commaCount > 0 {
+            let lastDot = clean.lastIndex(of: ".")!
+            let lastComma = clean.lastIndex(of: ",")!
+            if lastComma > lastDot {
+                normalized = clean.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
+            } else {
+                normalized = clean.replacingOccurrences(of: ",", with: "")
+            }
+        } else if commaCount == 1 {
+            let parts = clean.split(separator: ",", omittingEmptySubsequences: false)
+            let integerPart = parts.first.map(String.init) ?? ""
+            let fractionPart = parts.count > 1 ? String(parts[1]) : ""
+            if fractionPart.count == 3 && !integerPart.isEmpty && integerPart != "0" {
+                normalized = clean.replacingOccurrences(of: ",", with: "")
+            } else {
+                normalized = clean.replacingOccurrences(of: ",", with: ".")
+            }
+        } else if commaCount > 1 {
+            normalized = clean.replacingOccurrences(of: ",", with: "")
+        } else if dotCount > 1 {
+            normalized = clean.replacingOccurrences(of: ".", with: "")
+        }
+
+        guard let value = Decimal(string: normalized, locale: Locale(identifier: "en_US_POSIX")) else {
+            return nil
+        }
+        return negative ? -value : value
     }
     
     /// Formats decimal numbers for display with specified maximum decimal places.
     public static func formatDecimal(_ value: Decimal?, maxDecimals: Int = 2) -> String {
         guard let v = value else { return "0" }
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         inputNumberFormatter.maximumFractionDigits = maxDecimals
         return inputNumberFormatter.string(from: v as NSDecimalNumber) ?? "\(v)"
     }
@@ -56,6 +115,8 @@ public enum Formatters {
     public static func currency(_ amount: Decimal, currencyCode: String = "USD", isPrivate: Bool = false) -> String {
         if isPrivate { return "••••••" }
         let cleanCode = (currencyCode.uppercased() == "USC" || currencyCode.uppercased() == "USCENT" || currencyCode.uppercased() == "CENT") ? "USD" : currencyCode
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         currencyFormatter.currencyCode = cleanCode
         currencyFormatter.currencySymbol = currencySymbol(for: cleanCode)
         let formatted = currencyFormatter.string(from: amount as NSDecimalNumber) ?? "$\(amount)"
@@ -146,6 +207,8 @@ public enum Formatters {
     /// Formats percentage value (e.g. 0.542 -> "54.2%")
     public static func percentage(_ value: Double?) -> String {
         guard let value = value, value.isFinite else { return "n/a" }
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         return percentFormatter.string(from: NSNumber(value: value)) ?? "\(value * 100)%"
     }
     
@@ -220,6 +283,8 @@ public enum Formatters {
     /// Formats execution price (2 to 5+ decimal places dynamically based on symbol or price magnitude)
     public static func price(_ value: Decimal, symbol: String? = nil) -> String {
         let decimals = decimalPlaces(for: symbol, price: value)
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         let f = dynamicPriceFormatter
         if decimals >= 4 {
             f.minimumFractionDigits = min(4, decimals)
@@ -292,10 +357,14 @@ public enum Formatters {
     }
     
     public static func formatNumber(_ value: Decimal) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         return priceFormatter.string(from: value as NSDecimalNumber) ?? "\(value)"
     }
     
     public static func formatNumber(_ value: Double) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         return priceFormatter.string(from: NSNumber(value: value)) ?? "\(value)"
     }
     
@@ -400,6 +469,8 @@ public enum Formatters {
     
     /// Formats date and time according to designated timezone using cached formatter
     public static func dateTime(_ date: Date, timeZone: TimeZone = .current) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         mediumDateTimeFormatter.timeZone = timeZone
         return mediumDateTimeFormatter.string(from: date)
     }
@@ -409,11 +480,15 @@ public enum Formatters {
     }
     
     public static func formatTime(_ date: Date, timeZone: TimeZone = .current) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         shortTimeFormatter.timeZone = timeZone
         return shortTimeFormatter.string(from: date)
     }
     
     public static func dateOnly(_ date: Date, timeZone: TimeZone = .current) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         mediumDateFormatter.timeZone = timeZone
         return mediumDateFormatter.string(from: date)
     }
@@ -423,17 +498,23 @@ public enum Formatters {
     }
 
     public static func isoDateTime(_ date: Date, timeZone: TimeZone = .current) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         isoDateTimeFormatter.timeZone = timeZone
         return isoDateTimeFormatter.string(from: date)
     }
 
     public static func shortMonthDayTime(_ date: Date, timeZone: TimeZone = .current) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         shortMonthDayTimeFormatter.timeZone = timeZone
         return shortMonthDayTimeFormatter.string(from: date)
     }
 
     public static func formatIsoTimestamp(_ iso: String, timeZone: TimeZone = .current) -> String {
         if let d = FlexibleDateParser.parse(iso) {
+            formatterLock.lock()
+            defer { formatterLock.unlock() }
             slashDateTimeFormatter.timeZone = timeZone
             return slashDateTimeFormatter.string(from: d)
         }
@@ -448,24 +529,32 @@ public enum Formatters {
     }()
 
     public static func formatMonthYear(_ date: Date, timeZone: TimeZone = .current) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         monthYearFormatter.timeZone = timeZone
         return monthYearFormatter.string(from: date)
     }
     
     /// Formats Date into standard YYYY-MM-DD day key
     public static func isoDayString(from date: Date, timeZone: TimeZone = .current) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         isoDayFormatter.timeZone = timeZone
         return isoDayFormatter.string(from: date)
     }
     
     /// Parses Date from standard YYYY-MM-DD day key
     public static func date(fromIsoDay string: String, timeZone: TimeZone = .current) -> Date? {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         isoDayFormatter.timeZone = timeZone
         return isoDayFormatter.date(from: string)
     }
     
     /// Returns human-readable weekday name (e.g. "Monday", "Tuesday")
     public static func weekdayName(from date: Date, timeZone: TimeZone = .current, locale: Locale = Locale(identifier: "en_US")) -> String {
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         weekdayFormatter.locale = locale
         weekdayFormatter.timeZone = timeZone
         return weekdayFormatter.string(from: date)
@@ -473,12 +562,16 @@ public enum Formatters {
     
     /// Formats a Date into an ISO8601 internet date-time string
     public static func iso8601String(from date: Date, fractionalSeconds: Bool = false) -> String {
-        fractionalSeconds ? isoFractionalFormatter.string(from: date) : isoBasicFormatter.string(from: date)
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        return fractionalSeconds ? isoFractionalFormatter.string(from: date) : isoBasicFormatter.string(from: date)
     }
     
     /// Parses an ISO8601 string (fractional or basic) into a Date
     public static func parseISO8601(_ raw: String?) -> Date? {
         guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
         return isoFractionalFormatter.date(from: s) ?? isoBasicFormatter.date(from: s) ?? FlexibleDateParser.parse(s)
     }
 }
