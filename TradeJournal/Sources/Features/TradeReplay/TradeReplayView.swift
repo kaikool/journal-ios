@@ -290,7 +290,6 @@ public struct TradeReplayView: View {
                 resolution: selectedResolution
             )
             persistExcursionsIfCalculated(self.excursionEstimate)
-            await updateFootprintAndPatterns(for: cached)
             self.isLoadingCandles = false
             return
         }
