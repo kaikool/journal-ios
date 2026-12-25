@@ -3,7 +3,7 @@
 //|        Pushes MT5 deals & trades straight to Supabase Realtime   |
 //+------------------------------------------------------------------+
 #property copyright "TradeJournal"
-#property version   "1.10"
+#property version   "1.20"
 #property strict
 
 //--- Inputs (configure in MT5 EA properties)
@@ -62,6 +62,13 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
                         const MqlTradeRequest &request,
                         const MqlTradeResult &result)
 {
+   // React immediately when SL/TP is modified on an open position
+   if(trans.type == TRADE_TRANSACTION_POSITION)
+   {
+      SyncOpenPositions(true);
+      return;
+   }
+
    if(trans.type != TRADE_TRANSACTION_DEAL_ADD || trans.deal == 0)
       return;
 
@@ -122,16 +129,17 @@ void SyncOpenPositions(bool force)
       long   posId     = PositionGetInteger(POSITION_IDENTIFIER);
       if(posId == 0) posId = (long)ticket;
 
-      string direction = (posType == POSITION_TYPE_BUY) ? "long" : "short";
-      string openedIso = FormatIsoUtc((datetime)openSec);
-      string tradeKey  = StringFormat("mt5_%s_%I64d", InpAccountId, posId);
+      string direction  = (posType == POSITION_TYPE_BUY) ? "long" : "short";
+      string openedIso  = FormatIsoUtc(ServerToUtc((datetime)openSec));
+      string assetClass = InferAssetClass(symbol);
+      string tradeKey   = StringFormat("mt5_%s_%I64d", InpAccountId, posId);
 
       // Include SL/TP only when non-zero
       string slField = (sl > 0) ? StringFormat(",\"stop_loss\":\"%.8f\"", sl) : "";
       string tpField = (tp > 0) ? StringFormat(",\"profit_target\":\"%.8f\"", tp) : "";
 
       string tradeJson = StringFormat(
-         "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\","
+         "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\",\"asset_class\":\"%s\","
          "\"direction\":\"%s\",\"status\":\"open\",\"opened_at\":\"%s\","
          "\"quantity\":\"%.8f\",\"open_quantity\":\"%.8f\",\"avg_entry\":\"%.8f\","
          "\"gross_pnl\":\"%.4f\",\"fees\":\"0\",\"swap\":\"%.4f\",\"net_pnl\":\"%.4f\","
@@ -140,6 +148,7 @@ void SyncOpenPositions(bool force)
          UserIdField(),
          EscapeJson(InpAccountId),
          EscapeJson(symbol),
+         assetClass,
          direction,
          openedIso,
          volume,
@@ -256,7 +265,8 @@ void ProcessDeal(ulong dealTicket)
    long   dealTimeSec = HistoryDealGetInteger(dealTicket, DEAL_TIME);
    long   dealTimeMs  = HistoryDealGetInteger(dealTicket, DEAL_TIME_MSC);
    long   positionId  = HistoryDealGetInteger(dealTicket, DEAL_POSITION_ID);
-   string execTimeIso = FormatIsoUtc((datetime)dealTimeSec);
+   string execTimeIso = FormatIsoUtc(ServerToUtc((datetime)dealTimeSec));
+   string assetClass  = InferAssetClass(symbol);
 
    // Fee stored as positive cost in TradeJournal schema
    double absFee = MathAbs(commission);
@@ -268,13 +278,14 @@ void ProcessDeal(ulong dealTicket)
    string contentHash = Sha256Hex(rawHash);
 
    string execJson = StringFormat(
-      "[{\"id\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\","
+      "[{\"id\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\",\"asset_class\":\"%s\","
       "\"side\":\"%s\",\"quantity\":\"%.8f\",\"price\":\"%.8f\",\"fee\":\"%.4f\","
       "\"swap\":\"%.4f\",\"executed_at\":\"%s\",\"source\":\"sync\",\"content_hash\":\"%s\",\"created_at\":\"%s\"}]",
       EscapeJson(execId),
       UserIdField(),
       EscapeJson(InpAccountId),
       EscapeJson(symbol),
+      assetClass,
       side,
       volume,
       price,
@@ -293,11 +304,14 @@ void ProcessDeal(ulong dealTicket)
 
    double entryQty = 0, exitQty = 0, entryNotional = 0, exitNotional = 0;
    double totalGross = 0, totalFee = 0, totalSwap = 0;
+   double lastSl = 0, lastTp = 0;
    long   openedSec = 0, closedSec = dealTimeSec;
    long   openedMs  = 0, closedMs  = dealTimeMs;
    bool   isLong = (dealType == DEAL_TYPE_BUY);
    int    dealCount = 0;
+   int    exitCount = 0;
    string execIdsList = "";
+   string exitsList = "";
 
    int posDeals = HistoryDealsTotal();
    for(int i = 0; i < posDeals; i++)
@@ -312,12 +326,16 @@ void ProcessDeal(ulong dealTicket)
       double c = MathAbs(HistoryDealGetDouble(t, DEAL_COMMISSION));
       double sw = HistoryDealGetDouble(t, DEAL_SWAP);
       double pr = HistoryDealGetDouble(t, DEAL_PROFIT);
+      double sl = HistoryDealGetDouble(t, DEAL_SL);
+      double tp = HistoryDealGetDouble(t, DEAL_TP);
       long ts = HistoryDealGetInteger(t, DEAL_TIME);
       long tms = HistoryDealGetInteger(t, DEAL_TIME_MSC);
 
       totalGross += pr;
       totalFee   += c;
       totalSwap  += sw;
+      if(sl > 0) lastSl = sl;
+      if(tp > 0) lastTp = tp;
 
       if(en == DEAL_ENTRY_IN)
       {
@@ -330,6 +348,9 @@ void ProcessDeal(ulong dealTicket)
          if(ts >= closedSec) { closedSec = ts; closedMs = tms; }
          exitQty += v;
          exitNotional += v * p;
+         if(exitCount > 0) exitsList += ",";
+         exitsList += StringFormat("{\\\"executionId\\\":\\\"mt5-%I64u\\\",\\\"grossPnl\\\":\\\"%.4f\\\",\\\"quantity\\\":\\\"%.8f\\\"}", t, pr, v);
+         exitCount++;
       }
 
       if(dealCount > 0) execIdsList += ",";
@@ -354,38 +375,40 @@ void ProcessDeal(ulong dealTicket)
    }
 
    string direction = isLong ? "long" : "short";
-   string openedIso = FormatIsoUtc((datetime)openedSec);
-   string closedIso = (status != "open") ? FormatIsoUtc((datetime)closedSec) : "";
+   string openedIso = FormatIsoUtc(ServerToUtc((datetime)openedSec));
+   string closedIso = (status != "open") ? FormatIsoUtc(ServerToUtc((datetime)closedSec)) : "";
+   string slField   = (lastSl > 0) ? StringFormat(",\"stop_loss\":\"%.8f\"", lastSl) : "";
+   string tpField   = (lastTp > 0) ? StringFormat(",\"profit_target\":\"%.8f\"", lastTp) : "";
 
    string tradeJson;
    if(StringLen(closedIso) > 0)
    {
       tradeJson = StringFormat(
-         "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\","
+         "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\",\"asset_class\":\"%s\","
          "\"direction\":\"%s\",\"status\":\"%s\",\"opened_at\":\"%s\",\"closed_at\":\"%s\","
          "\"quantity\":\"%.8f\",\"open_quantity\":\"%.8f\",\"avg_entry\":\"%.8f\",\"avg_exit\":\"%.8f\","
          "\"gross_pnl\":\"%.4f\",\"fees\":\"%.4f\",\"swap\":\"%.4f\",\"net_pnl\":\"%.4f\","
-         "\"duration_ms\":%I64d,\"execution_count\":%d,\"execution_ids_json\":\"[%s]\",\"exits_json\":\"[]\"}]",
-         EscapeJson(tradeKey), UserIdField(), EscapeJson(InpAccountId), EscapeJson(symbol),
+         "\"duration_ms\":%I64d,\"execution_count\":%d,\"execution_ids_json\":\"[%s]\",\"exits_json\":\"[%s]\"%s%s}]",
+         EscapeJson(tradeKey), UserIdField(), EscapeJson(InpAccountId), EscapeJson(symbol), assetClass,
          direction, status, openedIso, closedIso,
          entryQty, openQty, avgEntry, avgExit,
          totalGross, totalFee, totalSwap, netPnl,
-         durationMs, dealCount, execIdsList
+         durationMs, dealCount, execIdsList, exitsList, slField, tpField
       );
    }
    else
    {
       tradeJson = StringFormat(
-         "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\","
+         "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\",\"asset_class\":\"%s\","
          "\"direction\":\"%s\",\"status\":\"open\",\"opened_at\":\"%s\","
          "\"quantity\":\"%.8f\",\"open_quantity\":\"%.8f\",\"avg_entry\":\"%.8f\","
          "\"gross_pnl\":\"%.4f\",\"fees\":\"%.4f\",\"swap\":\"%.4f\",\"net_pnl\":\"%.4f\","
-         "\"execution_count\":%d,\"execution_ids_json\":\"[%s]\",\"exits_json\":\"[]\"}]",
-         EscapeJson(tradeKey), UserIdField(), EscapeJson(InpAccountId), EscapeJson(symbol),
+         "\"execution_count\":%d,\"execution_ids_json\":\"[%s]\",\"exits_json\":\"[%s]\"%s%s}]",
+         EscapeJson(tradeKey), UserIdField(), EscapeJson(InpAccountId), EscapeJson(symbol), assetClass,
          direction, openedIso,
          entryQty, openQty, avgEntry,
          totalGross, totalFee, totalSwap, netPnl,
-         dealCount, execIdsList
+         dealCount, execIdsList, exitsList, slField, tpField
       );
    }
    SupabasePost("/rest/v1/trades", tradeJson);
@@ -430,6 +453,29 @@ bool SupabasePost(string path, string jsonBody)
 //+------------------------------------------------------------------+
 //| Utilities                                                        |
 //+------------------------------------------------------------------+
+// Converts MT5 broker server timestamp to true UTC using rounded 15-min offset
+datetime ServerToUtc(datetime serverTime)
+{
+   long diff = (long)TimeCurrent() - (long)TimeGMT();
+   long roundedOffset = (long)MathRound((double)diff / 900.0) * 900;
+   return (datetime)((long)serverTime - roundedOffset);
+}
+
+string InferAssetClass(string sym)
+{
+   string u = sym;
+   StringToUpper(u);
+   if(StringFind(u, "BTC") >= 0 || StringFind(u, "ETH") >= 0 || StringFind(u, "SOL") >= 0 || StringFind(u, "XRP") >= 0)
+      return "crypto";
+   if(StringFind(u, "XAU") >= 0 || StringFind(u, "XAG") >= 0 || StringFind(u, "OIL") >= 0 ||
+      StringFind(u, "US30") >= 0 || StringFind(u, "NAS") >= 0 || StringFind(u, "SPX") >= 0 ||
+      StringFind(u, "USTEC") >= 0 || StringFind(u, "UK100") >= 0 || StringFind(u, "DE40") >= 0)
+      return "cfd";
+   if(StringLen(u) >= 6)
+      return "forex";
+   return "other";
+}
+
 string FormatIsoUtc(datetime t)
 {
    MqlDateTime dt;

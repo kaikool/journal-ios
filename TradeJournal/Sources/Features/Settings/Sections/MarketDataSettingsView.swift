@@ -9,8 +9,6 @@ public struct MarketDataSettingsView: View {
     @State private var oandaStatus: String = ""
     @State private var isTestingBinance: Bool = false
     @State private var isTestingOanda: Bool = false
-    @State private var isCheckingAlerts: Bool = false
-    @State private var alertCheckStatus: String = ""
     @State private var isWatchlistExpanded: Bool = false
     
     public init() {}
@@ -103,27 +101,12 @@ public struct MarketDataSettingsView: View {
                 }
             }
             
-            // Unified Candle Hub & Key Level Alerts Card
+            // News Watchlist Card (used to filter Forex Factory High-Impact alerts)
             SettingsCard(
-                title: "Key Level & Market Structure Alerts",
-                footer: "Evaluates closed bars (:01s boundary) for Key Level (PDH, PDL, Swing High/Low) touches & breakouts via Unified Candle Hub. Eliminates redundant streaming."
+                title: "News Watchlist",
+                footer: "Currencies derived from these symbols are monitored for Forex Factory High-Impact news alerts."
             ) {
                 VStack(spacing: 12) {
-                    AppToggleRow(
-                        "Enable Key Level Alerts",
-                        subtitle: "Alerts when candle tests or breaks Key Levels (PDH, PDL, Swing High/Low)",
-                        isOn: $alertEngine.isEnabled
-                    ) { enabled in
-                        if enabled {
-                            Task {
-                                _ = await alertEngine.requestNotificationPermission()
-                            }
-                        }
-                    }
-                    
-                    Divider()
-                        .background(AppColors.border.opacity(0.4))
-                    
                     // Collapsible Monitored Symbols Section
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
@@ -173,55 +156,6 @@ public struct MarketDataSettingsView: View {
                         .padding(.vertical, 4)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    
-                    Divider()
-                        .background(AppColors.border.opacity(0.4))
-                    
-                    // Timeframes Row with Check Now Button
-                    HStack(alignment: .center) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Timeframes")
-                                .font(AppTypography.captionBold)
-                                .foregroundColor(AppColors.secondaryText)
-                            
-                            HStack(spacing: 6) {
-                                ForEach(["15m", "1h", "4h"], id: \.self) { tf in
-                                    AppFilterChip(
-                                        tf.uppercased(),
-                                        isSelected: alertEngine.isTimeframeMonitored(tf),
-                                        height: 28,
-                                        activeColor: AppColors.brand
-                                    ) {
-                                        alertEngine.toggleTimeframe(tf)
-                                    }
-                                }
-                            }
-                        }
-                        
-                        Spacer()
-                        
-                        AppButton("Check Now", icon: "bell.badge", style: .secondary, size: .compact, isLoading: isCheckingAlerts) {
-                            checkAlertsNow()
-                        }
-                    }
-                    
-                    if !alertCheckStatus.isEmpty {
-                        HStack {
-                            Text(alertCheckStatus)
-                                .font(AppTypography.caption)
-                                .foregroundColor(AppColors.brand)
-                            Spacer()
-                        }
-                    }
-                    
-                    if let lastEval = alertEngine.lastEvaluatedAt {
-                        HStack {
-                            Text("Last evaluated: \(Formatters.formatTime(lastEval))")
-                                .font(AppTypography.captionMicro)
-                                .foregroundColor(AppColors.secondaryText)
-                            Spacer()
-                        }
-                    }
                 }
             }
         }
@@ -245,22 +179,6 @@ public struct MarketDataSettingsView: View {
                             alertEngine.toggleSymbol(sym)
                         }
                     }
-                }
-            }
-        }
-    }
-    
-    private func checkAlertsNow() {
-        isCheckingAlerts = true
-        alertCheckStatus = "Evaluating Key Level reactions..."
-        Task {
-            let fired = await alertEngine.evaluateAllMonitoredSymbols()
-            await MainActor.run {
-                self.isCheckingAlerts = false
-                if fired.isEmpty {
-                    self.alertCheckStatus = "Checked: No Key Level touches on last closed bars."
-                } else {
-                    self.alertCheckStatus = "Detected \(fired.count) Key Level alerts! Notifications dispatched."
                 }
             }
         }

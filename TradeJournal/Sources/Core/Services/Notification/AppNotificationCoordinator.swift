@@ -126,6 +126,41 @@ public final class AppNotificationCoordinator: ObservableObject {
                 }
             }
         }
+        
+        // Schedule a concise morning summary at 08:15 when today has High-Impact events
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = timeZone
+        let todayHighImpact = highImpactEvents
+            .filter { event in
+                guard let d = event.date else { return false }
+                return cal.isDate(d, inSameDayAs: now)
+            }
+            .sorted { ($0.date ?? now) < ($1.date ?? now) }
+        
+        if !todayHighImpact.isEmpty {
+            var comps = cal.dateComponents([.year, .month, .day], from: now)
+            comps.hour = 8
+            comps.minute = 15
+            comps.second = 0
+            if let briefDate = cal.date(from: comps), briefDate > now {
+                let listStr = todayHighImpact.prefix(4).map { ev -> String in
+                    let t = ev.date.map { formatter.string(from: $0) } ?? "--:--"
+                    return "\(ev.title) (\(t) \(ev.country.uppercased()))"
+                }.joined(separator: ", ")
+                let extra = todayHighImpact.count > 4 ? " +\(todayHighImpact.count - 4) more" : ""
+                AppNotificationManager.shared.scheduleNotification(
+                    id: "news_daily_brief_today",
+                    title: "[HIGH IMPACT NEWS BRIEF]",
+                    subtitle: "\(todayHighImpact.count) Major Release(s) Today",
+                    body: "\(listStr)\(extra).",
+                    categoryIdentifier: NotificationCategory.economicNews.rawValue,
+                    date: briefDate,
+                    userInfo: ["type": "news_daily_brief"]
+                )
+            }
+        } else {
+            AppNotificationManager.shared.removeNotification(identifier: "news_daily_brief_today")
+        }
     }
     
     // MARK: - 2. Routines (Pre-Session & Daily Journal Review)
