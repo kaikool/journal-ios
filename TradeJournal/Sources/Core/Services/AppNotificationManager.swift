@@ -254,7 +254,6 @@ public final class AppNotificationManager: NSObject, ObservableObject, @unchecke
         #if canImport(UserNotifications)
         let categories = [
             "ECONOMIC_NEWS",
-            "DISCIPLINE_TILT",
             "PRE_SESSION_ROUTINE",
             "DAILY_JOURNAL_REVIEW",
             "MARKET_STRUCTURE",
@@ -307,8 +306,6 @@ extension AppNotificationManager: UNUserNotificationCenterDelegate {
                 } else {
                     AppEnvironment.shared.selectedTab = .calendar
                 }
-            case "DISCIPLINE_TILT":
-                AppEnvironment.shared.selectedTab = .dashboard
             case "MARKET_STRUCTURE", "MARKET_ALERT":
                 AppEnvironment.shared.selectedTab = .trades
             default:

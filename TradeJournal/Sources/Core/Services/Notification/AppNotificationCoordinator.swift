@@ -16,16 +16,10 @@ public final class AppNotificationCoordinator: ObservableObject {
     // MARK: - Internal Storage & Cooldown Tracking
     
     private let kNotificationHistoryKey = "app_notification_history_v1"
-    private let kLastTiltAlertTimeKey = "app_last_tilt_alert_time_v1"
-    private var lastTiltAlertTime: Date? = nil
     private var lastMarketAlertTimes: [String: Date] = [:]
     private var scheduledEventKeys: Set<String> = []
     
     private init() {
-        let savedTiltTs = UserDefaults.standard.double(forKey: kLastTiltAlertTimeKey)
-        if savedTiltTs > 0 {
-            self.lastTiltAlertTime = Date(timeIntervalSince1970: savedTiltTs)
-        }
         loadHistory()
     }
     
@@ -134,57 +128,7 @@ public final class AppNotificationCoordinator: ObservableObject {
         }
     }
     
-    // MARK: - 2. Pillar 4: Psychology (Tilt & Revenge Trading Detection)
-    
-    /// Evaluates recently closed trades for 3 consecutive losses within a 60-minute window.
-    /// Implements a 60-minute cooldown lock to prevent spamming during tilt episodes.
-    public func evaluateTiltAndRevengeTrading(trades: [Trade]) {
-        guard AppSettingsStore.shared.notifyDisciplineTilt else { return }
-        
-        let now = Date()
-        if let last = lastTiltAlertTime, now.timeIntervalSince(last) < 3600 {
-            return
-        }
-        
-        let closedTrades = trades
-            .filter { $0.status.isClosed }
-            .sorted { ($0.closedAt ?? $0.openedAt) > ($1.closedAt ?? $1.openedAt) }
-        
-        guard closedTrades.count >= 3 else { return }
-        let recent3 = Array(closedTrades.prefix(3))
-        let allLoss = recent3.allSatisfy { $0.status == .loss }
-        guard allLoss else { return }
-        
-        let t1Date = recent3[0].closedAt ?? recent3[0].openedAt
-        let t3Date = recent3[2].closedAt ?? recent3[2].openedAt
-        // Only trigger for recent losses (most recent close within last 60 minutes)
-        guard now.timeIntervalSince(t1Date) <= 3600 else { return }
-        let span = abs(t1Date.timeIntervalSince(t3Date))
-        
-        guard span <= 3600 else { return }
-        
-        lastTiltAlertTime = now
-        UserDefaults.standard.set(now.timeIntervalSince1970, forKey: kLastTiltAlertTimeKey)
-        let minutes = max(1, Int(span / 60))
-        let totalLoss = abs(recent3.reduce(Decimal(0)) { $0 + $1.netPnl })
-        let currency = AppEnvironment.shared.currentCurrency
-        let lossFormatted = Formatters.formatCurrency(totalLoss, currency: currency)
-        
-        let title = "[DISCIPLINE BREACH WARNING]"
-        let subtitle = "3 Consecutive Losses Detected"
-        let body = "3 consecutive losses recorded within the last \(minutes) minutes (Net: -\(lossFormatted)). Execution quality is degrading. Mandatory cool-down: step away from the trading desk for 30 minutes."
-        
-        dispatchNotificationNow(
-            id: "tilt_\(Int(now.timeIntervalSince1970))",
-            category: .disciplineTilt,
-            title: title,
-            subtitle: subtitle,
-            body: body,
-            userInfo: ["type": "tilt_detection"]
-        )
-    }
-    
-    // MARK: - 3. Pillar 4: Routines (Pre-Session & Daily Journal Review)
+    // MARK: - 2. Routines (Pre-Session & Daily Journal Review)
     
     /// Schedules repeating daily routine reminders for morning preparation, London session, and New York session.
     /// Removes any reminder whose toggle is disabled in Settings.

@@ -8,7 +8,6 @@ public struct NotificationSettingsView: View {
     @State private var notifyHighImpactNews: Bool = AppSettingsStore.shared.notifyHighImpactNews
     @State private var notifyNews15m: Bool = AppSettingsStore.shared.notifyNews15m
     @State private var notifyNews5m: Bool = AppSettingsStore.shared.notifyNews5m
-    @State private var notifyDisciplineTilt: Bool = AppSettingsStore.shared.notifyDisciplineTilt
     @State private var notifyMorningRoutine: Bool = AppSettingsStore.shared.notifyMorningRoutine
     @State private var notifyPreSessionLondon: Bool = AppSettingsStore.shared.notifyPreSessionLondon
     @State private var notifyPreSessionNewYork: Bool = AppSettingsStore.shared.notifyPreSessionNewYork
@@ -134,21 +133,10 @@ public struct NotificationSettingsView: View {
             
             // MARK: - 3. Pillar 4: Psychology & Daily Routine
             SettingsCard(
-                title: "Psychology & Session Routines",
-                footer: "Enforces strict trading discipline and consistent journaling habits."
+                title: "Session Routines",
+                footer: "Enforces consistent daily trading preparation and journaling habits."
             ) {
                 VStack(spacing: 8) {
-                    AppToggleRow(
-                        "Tilt & Revenge Trading Warning",
-                        subtitle: "Alerts when 3 consecutive losses occur within 60 minutes",
-                        icon: "exclamationmark.shield",
-                        isOn: $notifyDisciplineTilt
-                    ) { val in
-                        AppSettingsStore.shared.notifyDisciplineTilt = val
-                    }
-                    
-                    Divider().background(AppColors.border.opacity(0.4))
-                    
                     AppToggleRow(
                         "Morning Routine Checklist (08:00)",
                         subtitle: "Prompts you to review calendar and risk limits before market opens",

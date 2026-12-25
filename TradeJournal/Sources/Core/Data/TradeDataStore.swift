@@ -28,8 +28,7 @@ public final class TradeDataStore: ObservableObject {
     @Published public var trades: [Trade] = [] {
         didSet {
             invalidatePerformanceCaches()
-            // Evaluate discipline (tilt) and daily journal review only when trades actually change
-            AppNotificationCoordinator.shared.evaluateTiltAndRevengeTrading(trades: trades)
+            // Schedule daily journal review only when trades actually change
             AppNotificationCoordinator.shared.scheduleDailyJournalReview(
                 trades: trades,
                 timeZone: AppEnvironment.shared.currentTimeZone

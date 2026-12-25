@@ -5,7 +5,6 @@ public struct MarketDataSettingsView: View {
     @ObservedObject private var dataStore = TradeDataStore.shared
     @ObservedObject private var alertEngine = MarketAlertEngine.shared
     
-    @State private var binanceEnabled: Bool = true
     @State private var binanceStatus: String = ""
     @State private var oandaStatus: String = ""
     @State private var isTestingBinance: Bool = false
@@ -40,12 +39,13 @@ public struct MarketDataSettingsView: View {
                                 .foregroundColor(AppColors.primaryText)
                             
                             HStack(spacing: 5) {
+                                let binanceVerified = !binanceStatus.isEmpty && !binanceStatus.contains("Error") && !binanceStatus.contains("failed")
                                 Circle()
-                                    .fill(AppColors.profit)
+                                    .fill(binanceVerified ? AppColors.profit : AppColors.secondaryText)
                                     .frame(width: 7, height: 7)
-                                Text("Connected")
+                                Text(binanceVerified ? "Connected" : "Public feed")
                                     .font(AppTypography.caption)
-                                    .foregroundColor(AppColors.profit)
+                                    .foregroundColor(binanceVerified ? AppColors.profit : AppColors.secondaryText)
                             }
                         }
                         
@@ -224,9 +224,6 @@ public struct MarketDataSettingsView: View {
                     }
                 }
             }
-        }
-        .onAppear {
-            binanceEnabled = dataStore.marketConnections.binanceEnabled
         }
     }
     

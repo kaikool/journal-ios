@@ -22,7 +22,6 @@ public final class AppSettingsStore: @unchecked Sendable {
         case notifyHighImpactNews = "notify_high_impact_news"
         case notifyNews15m = "notify_news_15m"
         case notifyNews5m = "notify_news_5m"
-        case notifyDisciplineTilt = "notify_discipline_tilt"
         case notifyMorningRoutine = "notify_morning_routine"
         case notifyPreSessionLondon = "notify_presession_london"
         case notifyPreSessionNewYork = "notify_presession_newyork"
@@ -105,11 +104,6 @@ public final class AppSettingsStore: @unchecked Sendable {
     public var notifyNews5m: Bool {
         get { defaults.object(forKey: Key.notifyNews5m.rawValue) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Key.notifyNews5m.rawValue) }
-    }
-
-    public var notifyDisciplineTilt: Bool {
-        get { defaults.object(forKey: Key.notifyDisciplineTilt.rawValue) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Key.notifyDisciplineTilt.rawValue) }
     }
 
     public var notifyMorningRoutine: Bool {

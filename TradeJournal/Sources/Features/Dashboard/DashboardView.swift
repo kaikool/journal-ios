@@ -664,16 +664,8 @@ public struct DashboardView: View {
                     AppButton("Import file", icon: "square.and.arrow.down", style: .secondary) {
                         env.selectedTab = .importTrades
                     }
-                    
-                    AppButton("Demo data", icon: "sparkles", style: .secondary) {
-                        dataStore.loadDemoData()
-                    }
                 }
                 .padding(.top, 6)
-                
-                Text("Demo data lands in its own account; delete it anytime under Accounts.")
-                    .font(AppTypography.caption)
-                    .foregroundColor(AppColors.secondaryText.opacity(0.8))
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 32)
