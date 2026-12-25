@@ -2,6 +2,16 @@ import SwiftUI
 
 public struct RootTabView: View {
     @EnvironmentObject private var env: AppEnvironment
+    @ObservedObject private var dataStore = TradeDataStore.shared
+    @Environment(\.colorScheme) private var systemColorScheme
+    
+    private var isDark: Bool {
+        (env.colorScheme ?? systemColorScheme) == .dark
+    }
+    
+    private var openTradesCount: Int {
+        dataStore.filteredTrades.filter { $0.status == .open }.count
+    }
     
     public init() {}
     
@@ -67,71 +77,55 @@ public struct RootTabView: View {
     }
     
     private var bottomNavigationBar: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             bottomBarItem(tab: .dashboard, label: "Dashboard", icon: "square.grid.2x2", selectedIcon: "square.grid.2x2.fill")
             bottomBarItem(tab: .calendar, label: "Calendar", icon: "calendar", selectedIcon: "calendar.badge.clock")
             bottomBarItem(tab: .journal, label: "Journal", icon: "book.closed", selectedIcon: "book.closed.fill")
-            bottomBarItem(tab: .trades, label: "Trades", icon: "list.bullet.rectangle", selectedIcon: "list.bullet.rectangle.fill")
+            bottomBarItem(tab: .trades, label: "Trades", icon: "list.bullet.rectangle", selectedIcon: "list.bullet.rectangle.fill", badgeCount: openTradesCount)
             bottomBarItem(tab: .reports, label: "Reports", icon: "chart.bar", selectedIcon: "chart.bar.xaxis")
             
-            // Menu / More button
+            // Menu / More button (icon-only)
             Button {
                 NativeHaptics.lightImpact()
                 withAnimation(AppAnimations.springStandard) {
                     env.isDrawerOpen.toggle()
                 }
             } label: {
-                VStack(spacing: 3) {
-                    Image(systemName: env.isDrawerOpen ? "xmark" : "line.3.horizontal")
-                        .font(AppTypography.actionButton)
-                        .scaleEffect(env.isDrawerOpen ? 1.05 : 1.0)
-                        .animation(AppAnimations.springQuick, value: env.isDrawerOpen)
-                    
-                    Text("Menu")
-                        .font(env.isDrawerOpen ? AppTypography.captionBold : AppTypography.captionMicro)
-                        .lineLimit(1)
-                    
-                    Circle()
-                        .fill(env.isDrawerOpen ? AppColors.brand : Color.clear)
-                        .frame(width: 3.5, height: 3.5)
-                }
-                .foregroundColor(env.isDrawerOpen ? AppColors.brand : AppColors.secondaryText)
-                .frame(maxWidth: .infinity)
-                .frame(height: 48)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(env.isDrawerOpen ? AppColors.brand.opacity(env.colorScheme == .dark ? 0.18 : 0.10) : Color.clear)
-                )
+                Image(systemName: env.isDrawerOpen ? "xmark" : "line.3.horizontal")
+                    .font(AppTypography.iconMedium)
+                    .scaleEffect(env.isDrawerOpen ? 1.06 : 1.0)
+                    .animation(AppAnimations.springQuick, value: env.isDrawerOpen)
+                    .foregroundColor(env.isDrawerOpen ? AppColors.brand : AppColors.secondaryText)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(
+                        Capsule()
+                            .fill(env.isDrawerOpen ? AppColors.brand.opacity(isDark ? 0.18 : 0.12) : Color.clear)
+                    )
             }
             .buttonStyle(ApplePressableButtonStyle())
             .accessibilityLabel(env.isDrawerOpen ? "Close navigation menu" : "Open navigation menu")
-            .accessibilityHint("Opens side drawer with all 13 application routes")
+            .accessibilityHint("Opens side drawer with all application routes")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .background(AppColors.cardBackground)
+        .clipShape(Capsule())
         .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(env.colorScheme == .dark ? 0.22 : 0.45),
-                            Color.white.opacity(env.colorScheme == .dark ? 0.05 : 0.12)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.75
-                )
+            Capsule()
+                .stroke(AppColors.border.opacity(isDark ? 0.9 : 0.75), lineWidth: 0.75)
         )
-        .shadow(color: Color.black.opacity(env.colorScheme == .dark ? 0.36 : 0.10), radius: 20, x: 0, y: 8)
-        .shadow(color: AppColors.brand.opacity(env.colorScheme == .dark ? 0.06 : 0.02), radius: 6, x: 0, y: 2)
-        .padding(.horizontal, 14)
+        .shadow(
+            color: Color.black.opacity(isDark ? 0.55 : 0.08),
+            radius: isDark ? 18 : 14,
+            x: 0,
+            y: isDark ? 8 : 6
+        )
+        .padding(.horizontal, 16)
         .padding(.bottom, 6)
     }
     
-    private func bottomBarItem(tab: AppTab, label: String, icon: String, selectedIcon: String) -> some View {
+    private func bottomBarItem(tab: AppTab, label: String, icon: String, selectedIcon: String, badgeCount: Int = 0) -> some View {
         let isSelected = env.selectedTab == tab
         
         return Button {
@@ -143,30 +137,30 @@ public struct RootTabView: View {
                 NotificationCenter.default.post(name: .appScrollToTop, object: tab)
             }
         } label: {
-            VStack(spacing: 3) {
+            ZStack(alignment: .topTrailing) {
                 Image(systemName: isSelected ? selectedIcon : icon)
                     .font(AppTypography.iconMedium)
                     .scaleEffect(isSelected ? 1.08 : 1.0)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
                 
-                Text(label)
-                    .font(isSelected ? AppTypography.captionBold : AppTypography.captionMicro)
-                    .lineLimit(1)
-                
-                Circle()
-                    .fill(isSelected ? AppColors.brand : Color.clear)
-                    .frame(width: 3.5, height: 3.5)
+                if badgeCount > 0 {
+                    Circle()
+                        .fill(AppColors.profit)
+                        .frame(width: 7, height: 7)
+                        .padding(.top, 9)
+                        .padding(.trailing, 14)
+                }
             }
             .foregroundColor(isSelected ? AppColors.brand : AppColors.secondaryText)
-            .frame(maxWidth: .infinity)
-            .frame(height: 48)
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(isSelected ? AppColors.brand.opacity(env.colorScheme == .dark ? 0.18 : 0.10) : Color.clear)
+                Capsule()
+                    .fill(isSelected ? AppColors.brand.opacity(isDark ? 0.18 : 0.12) : Color.clear)
             )
             .animation(AppAnimations.springQuick, value: isSelected)
         }
         .buttonStyle(ApplePressableButtonStyle())
-        .accessibilityLabel("\(label) tab")
+        .accessibilityLabel(badgeCount > 0 ? "\(label) tab, \(badgeCount) open" : "\(label) tab")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

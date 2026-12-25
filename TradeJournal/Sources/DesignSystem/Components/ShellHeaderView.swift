@@ -104,10 +104,13 @@ public struct ShellHeaderView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .background(.ultraThinMaterial)
+        .background(
+            AppColors.background
+                .ignoresSafeArea(edges: .top)
+        )
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(AppColors.border.opacity(0.35))
+                .fill(AppColors.border.opacity(0.55))
                 .frame(height: 0.5)
         }
         .sheet(isPresented: $showPreTradeAnalysis) {
