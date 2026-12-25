@@ -12,7 +12,6 @@ public struct NotificationSettingsView: View {
     @State private var notifyPreSessionLondon: Bool = AppSettingsStore.shared.notifyPreSessionLondon
     @State private var notifyPreSessionNewYork: Bool = AppSettingsStore.shared.notifyPreSessionNewYork
     @State private var notifyDailyJournalReview: Bool = AppSettingsStore.shared.notifyDailyJournalReview
-    @State private var notifyMarketStructure: Bool = AppSettingsStore.shared.notifyMarketStructure
     
     @State private var testStatusMessage: String = ""
     
@@ -185,21 +184,6 @@ public struct NotificationSettingsView: View {
                             timeZone: AppEnvironment.shared.currentTimeZone
                         )
                     }
-                }
-            }
-            
-            // MARK: - 4. Pillar 5: Market Structure & Footprint POC Alerts
-            SettingsCard(
-                title: "Market Structure & Footprint Alerts",
-                footer: "Alerts on price action reactions around key institutional volume levels."
-            ) {
-                AppToggleRow(
-                    "Key Footprint POC Touches",
-                    subtitle: "Alerts when price touches Naked POC or Daily POC",
-                    icon: "chart.bar.xaxis",
-                    isOn: $notifyMarketStructure
-                ) { val in
-                    AppSettingsStore.shared.notifyMarketStructure = val
                 }
             }
         }

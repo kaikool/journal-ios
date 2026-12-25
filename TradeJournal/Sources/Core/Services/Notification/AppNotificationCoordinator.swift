@@ -16,7 +16,6 @@ public final class AppNotificationCoordinator: ObservableObject {
     // MARK: - Internal Storage & Cooldown Tracking
     
     private let kNotificationHistoryKey = "app_notification_history_v1"
-    private var lastMarketAlertTimes: [String: Date] = [:]
     private var scheduledEventKeys: Set<String> = []
     
     private init() {
@@ -268,43 +267,7 @@ public final class AppNotificationCoordinator: ObservableObject {
         )
     }
     
-    // MARK: - 4. Pillar 5: Market Structure & Footprint POC Alerts
-    
-    /// Dispatches institutional Footprint POC reactions with 15-minute level debouncing.
-    public func dispatchMarketStructureAlert(
-        symbol: String,
-        levelName: String,
-        price: Decimal,
-        timeframe: String
-    ) {
-        guard AppSettingsStore.shared.notifyMarketStructure else { return }
-        
-        let cleanSymbol = symbol.uppercased()
-        let cleanTf = timeframe.uppercased()
-        let debounceKey = "\(cleanSymbol)_\(levelName)_\(cleanTf)"
-        let now = Date()
-        
-        if let last = lastMarketAlertTimes[debounceKey], now.timeIntervalSince(last) < 900 {
-            return
-        }
-        lastMarketAlertTimes[debounceKey] = now
-        
-        let formattedPrice = Formatters.price(price, symbol: cleanSymbol)
-        let title = "[MARKET STRUCTURE ALERT]"
-        let subtitle = "\(cleanSymbol) (\(cleanTf))"
-        let body = "\(cleanSymbol) touched \(levelName) at \(formattedPrice) on \(cleanTf) timeframe."
-        
-        dispatchNotificationNow(
-            id: "market_poc_\(Int(now.timeIntervalSince1970))_\(cleanSymbol)",
-            category: .marketStructure,
-            title: title,
-            subtitle: subtitle,
-            body: body,
-            userInfo: ["symbol": cleanSymbol, "level": levelName, "price": "\(price)"]
-        )
-    }
-    
-    // MARK: - 5. System Test Notification Dispatcher
+    // MARK: - 3. System Test Notification Dispatcher
     
     /// Dispatches a sample notification to verify permissions, sound, and banner presentation.
     public func sendTestNotification() {

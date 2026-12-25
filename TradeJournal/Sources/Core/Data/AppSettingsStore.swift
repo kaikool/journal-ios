@@ -26,7 +26,6 @@ public final class AppSettingsStore: @unchecked Sendable {
         case notifyPreSessionLondon = "notify_presession_london"
         case notifyPreSessionNewYork = "notify_presession_newyork"
         case notifyDailyJournalReview = "notify_daily_journal_review"
-        case notifyMarketStructure = "notify_market_structure"
     }
 
     private let defaults: UserDefaults
@@ -124,10 +123,5 @@ public final class AppSettingsStore: @unchecked Sendable {
     public var notifyDailyJournalReview: Bool {
         get { defaults.object(forKey: Key.notifyDailyJournalReview.rawValue) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Key.notifyDailyJournalReview.rawValue) }
-    }
-
-    public var notifyMarketStructure: Bool {
-        get { defaults.object(forKey: Key.notifyMarketStructure.rawValue) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Key.notifyMarketStructure.rawValue) }
     }
 }

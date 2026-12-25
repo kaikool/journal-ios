@@ -372,14 +372,8 @@ public final class MarketAlertEngine: ObservableObject, @unchecked Sendable {
     // MARK: - 5. System Notification Dispatcher (Standard 27 Unified Coordinator)
     
     public func dispatchNotification(for record: MarketAlertRecord) {
-        Task { @MainActor in
-            AppNotificationCoordinator.shared.dispatchMarketStructureAlert(
-                symbol: record.symbol,
-                levelName: record.levelName,
-                price: record.levelValue,
-                timeframe: record.timeframe
-            )
-        }
+        // Local background market-structure push alerts were retired; keep method as a safe no-op.
+        _ = record
     }
     
     public func requestNotificationPermission() async -> Bool {
