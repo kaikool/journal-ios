@@ -69,6 +69,15 @@ public enum TradeDeduplicator {
             score(a) > score(b)
         }
         
+        // Track execution IDs owned by authoritative MT5 position trades (`mt5_<acc>_<posId>`)
+        // so any non-`mt5_` reconstructed duplicate built from those same `mt5-<ticket>` fills is dropped.
+        let mt5OwnedExecIds: Set<String> = Set(
+            sorted
+                .filter { $0.key.hasPrefix("mt5_") }
+                .flatMap { $0.executionIds }
+                .filter { $0.hasPrefix("mt5-") }
+        )
+        
         var seenKeys = Set<String>()
         var seenSemantics = Set<String>()
         var cleaned: [Trade] = []
@@ -82,8 +91,14 @@ public enum TradeDeduplicator {
                 continue
             }
             
+            // Drop reconstructed non-mt5 duplicates that share MT5 deal tickets with an authoritative mt5_ trade
+            if !trade.key.hasPrefix("mt5_") &&
+               trade.executionIds.contains(where: { mt5OwnedExecIds.contains($0) }) {
+                continue
+            }
+            
             // Distinct provider-ticketed positions (The5ers tickets/entry hashes and MT5 position IDs)
-            // must never be collapsed by semantic similarity (e.g. MT5 partial closes or simultaneous split orders).
+            // must never be collapsed against each other by semantic similarity (e.g. rapid-fire MT5 orders).
             let hasExplicitTicketDiscriminator =
                 (trade.key.hasPrefix("the5ers_") && (trade.key.contains("|provider:") || trade.key.contains("|entry:"))) ||
                 trade.key.hasPrefix("mt5_")

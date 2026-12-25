@@ -193,8 +193,13 @@ extension TradeDataStore {
         if accountId.hasPrefix("the5ers_") && !accountId.hasPrefix("ctrader_") {
             return
         }
-        // Direct Exness broker-synced trades (with authoritative broker-reported profit) take precedence:
+        // Direct Exness or MT5 VPS EA broker-synced trades (with authoritative broker-reported profit) take precedence:
         if accountId.hasPrefix("exness_") && trades.contains(where: { $0.accountId == accountId && $0.key.hasPrefix("exness_") }) {
+            return
+        }
+        if accountId.hasPrefix("mt5_") ||
+           trades.contains(where: { $0.accountId == accountId && $0.key.hasPrefix("mt5_") }) ||
+           accountFills.contains(where: { $0.id.hasPrefix("mt5-") }) {
             return
         }
         
@@ -247,6 +252,7 @@ extension TradeDataStore {
             trade.accountId == accountId && (
                 trade.key.hasPrefix("the5ers_") ||
                 trade.key.hasPrefix("exness_") ||
+                trade.key.hasPrefix("mt5_") ||
                 trade.executionIds.isEmpty ||
                 !trade.executionIds.contains(where: { fillIds.contains($0) })
             )

@@ -173,14 +173,20 @@ extension TradeDataStore {
             let remoteExecutions = try await SupabaseService.shared.fetchExecutions(accountId: nil)
             ctx.executionsCount = remoteExecutions.count
             if !remoteExecutions.isEmpty {
-                let uniqueNew = remoteExecutions.filter { !executionHashes.contains($0.contentHash) }
+                let existingIds = Set(self.executions.map(\.id))
+                let uniqueNew = remoteExecutions.filter {
+                    !existingIds.contains($0.id) &&
+                    ($0.contentHash.isEmpty || !executionHashes.contains($0.contentHash))
+                }
                 if !uniqueNew.isEmpty {
                     var localExecutions = self.executions
                     for fill in uniqueNew {
-                        executionHashes.insert(fill.contentHash)
+                        if !fill.contentHash.isEmpty {
+                            executionHashes.insert(fill.contentHash)
+                        }
                         localExecutions.append(fill)
                     }
-                    self.executions = localExecutions
+                    self.executions = TradeDeduplicator.deduplicate(localExecutions)
                 }
             }
             if !executions.isEmpty {
