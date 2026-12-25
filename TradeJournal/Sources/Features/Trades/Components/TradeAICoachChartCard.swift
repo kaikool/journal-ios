@@ -117,14 +117,6 @@ public struct TradeAICoachChartCard: View {
 
                         chartFooterActions
                     }
-                    .task(id: validBars.count) {
-                        let res = await SessionFootprintCoordinator.shared.loadKeyLevels(for: trade.symbol, recentBars: validBars)
-                        self.keyLevels = res.levels
-                        self.sessionProfiles = res.profiles
-                        self.developingProfile = res.developing
-                        self.developingProfiles = res.developingProfiles
-                        self.patterns = SessionFootprintCoordinator.shared.scanConfluentPatterns(bars: validBars, keyLevels: res.levels)
-                    }
                 } else {
                     emptyLoadingView
                 }

@@ -85,17 +85,6 @@ public struct MarketCandleLandscapeSheet: View {
             .background(AppColors.background.ignoresSafeArea())
         }
         .statusBarHidden(true)
-        .task(id: bars.count) {
-            guard !bars.isEmpty else { return }
-            if keyLevels.isEmpty {
-                let res = await SessionFootprintCoordinator.shared.loadKeyLevels(for: symbol, recentBars: bars)
-                self.dynamicLevels = res.levels
-                self.dynamicProfiles = res.profiles
-                self.dynamicDeveloping = res.developing
-                self.dynamicDevelopingProfiles = res.developingProfiles
-                self.dynamicPatterns = SessionFootprintCoordinator.shared.scanConfluentPatterns(bars: bars, keyLevels: res.levels)
-            }
-        }
     }
 
     // MARK: - Top Navigation Bar

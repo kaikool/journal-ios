@@ -112,20 +112,7 @@ extension SharedChartCanvas {
                 let isD1orW1 = snap.sessionType == .daily || snap.sessionType == .weekly
                 let lineWidth: CGFloat = isD1orW1 ? 2.0 : 1.2
 
-                let sessionBars = bars.filter { $0.date >= snap.startTime && $0.date <= snap.endTime }
-                if sessionBars.count >= 2 {
-                    let steps = SessionFootprintEngine.computeStaircaseSteps(bars: sessionBars, symbol: symbol)
-                    let staircase = buildStaircasePath(
-                        bars: bars,
-                        steps: steps,
-                        stepX: stepX,
-                        panOffset: panOffset,
-                        minP: minP,
-                        span: span,
-                        plotHeight: plotHeight
-                    )
-                    staircase.stroke(col, lineWidth: lineWidth)
-                } else if segXEnd >= 0 && x1 <= plotWidth {
+                if segXEnd >= 0 && x1 <= plotWidth {
                     Path { path in
                         path.move(to: CGPoint(x: max(0, x1), y: y))
                         path.addLine(to: CGPoint(x: min(plotWidth, segXEnd), y: y))
@@ -181,26 +168,11 @@ extension SharedChartCanvas {
                 let lineWidth: CGFloat = isD1orW1 ? 2.0 : 1.4
 
                 if x2 >= 0 && x1 <= plotWidth {
-                    let devBars = bars.filter { $0.date >= dev.startTime }
-                    if devBars.count >= 2 {
-                        let steps = SessionFootprintEngine.computeStaircaseSteps(bars: devBars, symbol: symbol)
-                        let staircase = buildStaircasePath(
-                            bars: bars,
-                            steps: steps,
-                            stepX: stepX,
-                            panOffset: panOffset,
-                            minP: minP,
-                            span: span,
-                            plotHeight: plotHeight
-                        )
-                        staircase.stroke(col, lineWidth: lineWidth)
-                    } else {
-                        Path { path in
-                            path.move(to: CGPoint(x: max(0, x1), y: y))
-                            path.addLine(to: CGPoint(x: min(plotWidth, x2), y: y))
-                        }
-                        .stroke(col, lineWidth: lineWidth)
+                    Path { path in
+                        path.move(to: CGPoint(x: max(0, x1), y: y))
+                        path.addLine(to: CGPoint(x: min(plotWidth, x2), y: y))
                     }
+                    .stroke(col, lineWidth: lineWidth)
 
                     if x2 < plotWidth {
                         Path { path in
@@ -316,7 +288,7 @@ extension SharedChartCanvas {
 
     private static func findTodayStartIndex(in bars: [MarketBar]) -> Int {
         var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = SessionFootprintEngine.sessionTimeZone
+        cal.timeZone = TimeZone(identifier: "UTC") ?? .current
         return bars.firstIndex(where: { cal.isDateInToday($0.date) }) ?? max(0, bars.count - 24)
     }
 

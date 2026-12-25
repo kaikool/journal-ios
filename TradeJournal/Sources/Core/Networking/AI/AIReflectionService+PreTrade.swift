@@ -193,13 +193,6 @@ extension AIReflectionService {
         let activeLang = language ?? config.language
         let isVi = activeLang == "vi"
 
-        let footprintData = await { () -> (levels: [KeyLevel], profiles: [SessionProfileSnapshot], devList: [DevelopingProfile], patterns: [DetectedCandlePattern]) in
-            guard let b = bars, !b.isEmpty else { return ([], [], [], []) }
-            let res = await SessionFootprintCoordinator.shared.loadKeyLevels(for: trade.symbol, recentBars: b)
-            let pats = SessionFootprintCoordinator.shared.scanConfluentPatterns(bars: b, keyLevels: res.levels)
-            return (res.levels, res.profiles, res.developingProfiles, pats)
-        }()
-
         let prompt = AIPromptBuilder.buildTradeCoachingPrompt(
             trade: trade,
             isVi: isVi,
@@ -208,10 +201,10 @@ extension AIReflectionService {
             sessionSummary: sessionSummary,
             displayTimeZone: displayTimeZone,
             linkedPreTradePlan: linkedPreTradePlan,
-            keyLevels: footprintData.levels,
-            sessionProfiles: footprintData.profiles,
-            developingProfiles: footprintData.devList,
-            detectedPatterns: footprintData.patterns
+            keyLevels: [],
+            sessionProfiles: [],
+            developingProfiles: [],
+            detectedPatterns: []
         )
         
         let keys = resolveEnsembleApiKeys(from: config)

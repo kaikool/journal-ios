@@ -156,30 +156,6 @@ extension AIPromptBuilder {
             let devs = developingProfiles ?? []
             let pats = detectedPatterns ?? []
 
-            // If empty but bars are provided, compute synchronously on the fly
-            if lvls.isEmpty && profs.isEmpty && devs.isEmpty, let b = bars, !b.isEmpty {
-                let bootstrapped = SessionFootprintCoordinator.bootstrapProfiles(from: b, symbol: trade.symbol)
-                let devRes = SessionFootprintCoordinator.computeCurrentDeveloping(from: b, symbol: trade.symbol)
-                let (pdh, pdl) = SessionFootprintCoordinator.extractPreviousDayLevels(from: b)
-                let extractedLevels = SessionFootprintEngine.extractKeyLevels(
-                    snapshots: bootstrapped,
-                    developingPoc: devRes.poc,
-                    developingSession: devRes.session,
-                    previousDayHigh: pdh,
-                    previousDayLow: pdl
-                )
-                let scannedPatterns = CandlePatternEngine.scanPatternsWithKeyLevelConfluence(bars: b, keyLevels: extractedLevels)
-                return buildFootprintAndPatternsBlock(
-                    symbol: trade.symbol,
-                    currentPrice: curLivePrice ?? trade.avgEntry,
-                    keyLevels: extractedLevels,
-                    sessionProfiles: bootstrapped,
-                    developingProfiles: devRes.list,
-                    patterns: scannedPatterns,
-                    isVi: isVi
-                )
-            }
-
             guard !lvls.isEmpty || !profs.isEmpty || !devs.isEmpty else { return "" }
             return buildFootprintAndPatternsBlock(
                 symbol: trade.symbol,

@@ -169,21 +169,6 @@ extension TradeAICoachViewModel {
             promptComponents.append(liveSnapshot)
 
             if let b = activeBars, !b.isEmpty {
-                let footprintData = await SessionFootprintCoordinator.shared.loadKeyLevels(for: trade.symbol, recentBars: b)
-                let pats = SessionFootprintCoordinator.shared.scanConfluentPatterns(bars: b, keyLevels: footprintData.levels)
-                let footprintBlock = AIPromptBuilder.buildFootprintAndPatternsBlock(
-                    symbol: trade.symbol,
-                    currentPrice: b.last?.close ?? trade.avgEntry,
-                    keyLevels: footprintData.levels,
-                    sessionProfiles: footprintData.profiles,
-                    developingProfiles: footprintData.developingProfiles,
-                    patterns: pats,
-                    isVi: isVi
-                )
-                if !footprintBlock.isEmpty {
-                    promptComponents.append(footprintBlock)
-                }
-
                 let h1Series = AIPromptBuilder.buildH1CandleSeriesSummary(
                     bars: b,
                     count: 15,

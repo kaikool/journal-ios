@@ -75,7 +75,7 @@ public enum SharedChartCanvas {
     ) -> some View {
         let cal: Calendar = {
             var c = Calendar(identifier: .gregorian)
-            c.timeZone = SessionFootprintEngine.sessionTimeZone
+            c.timeZone = TimeZone(identifier: "UTC") ?? .current
             return c
         }()
 

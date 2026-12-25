@@ -337,21 +337,7 @@ public struct TradeReplayView: View {
             applySimulatedBars()
         }
 
-        await updateFootprintAndPatterns(for: self.bars)
         isLoadingCandles = false
-    }
-
-    private func updateFootprintAndPatterns(for activeBars: [MarketBar]) async {
-        guard !activeBars.isEmpty else { return }
-        let (levels, profiles, dev, devList) = await SessionFootprintCoordinator.shared.loadKeyLevels(for: trade.symbol, recentBars: activeBars)
-        let pats = SessionFootprintCoordinator.shared.scanConfluentPatterns(bars: activeBars, keyLevels: levels)
-        await MainActor.run {
-            self.keyLevels = levels
-            self.sessionProfiles = profiles
-            self.developingProfile = dev
-            self.developingProfiles = devList
-            self.priceActionPatterns = pats
-        }
     }
 
     private func applySimulatedBars() {

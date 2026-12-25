@@ -216,24 +216,14 @@ public enum AIToolDispatcher {
         let args = (try? JSONDecoder().decode(Args.self, from: call.argumentsJson.data(using: .utf8) ?? Data()))
         let sym = args?.symbol.uppercased() ?? "XAUUSD"
 
-        let (levels, profiles, dev, devList) = await SessionFootprintCoordinator.shared.loadKeyLevels(for: sym)
-        let md = AIPromptBuilder.buildFootprintAndPatternsBlock(
-            symbol: sym,
-            currentPrice: dev?.currentPoc ?? Decimal.zero,
-            keyLevels: levels,
-            sessionProfiles: profiles,
-            developingProfiles: devList,
-            patterns: [],
-            isVi: true
-        )
-        let jsonStr = "{\"symbol\":\"\(sym)\",\"keyLevelsCount\":\(levels.count),\"profilesCount\":\(profiles.count)}"
+        let jsonStr = "{\"symbol\":\"\(sym)\",\"keyLevelsCount\":0,\"profilesCount\":0}"
 
         return AIToolResult(
             callId: call.id,
             toolName: .queryMarketStructure,
             isSuccess: true,
             outputJson: jsonStr,
-            formattedMarkdown: md.isEmpty ? "Mức giá then chốt cho \(sym) đang được cập nhật." : md
+            formattedMarkdown: "Session footprint module disabled."
         )
     }
 }

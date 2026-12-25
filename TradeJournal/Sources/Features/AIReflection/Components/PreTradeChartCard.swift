@@ -91,15 +91,6 @@ public struct PreTradeChartCard: View {
 
                         chartFooterActions
                     }
-                    .task(id: activeBars.count) {
-                        guard !activeBars.isEmpty else { return }
-                        let res = await SessionFootprintCoordinator.shared.loadKeyLevels(for: symbol, recentBars: activeBars)
-                        self.keyLevels = res.levels
-                        self.sessionProfiles = res.profiles
-                        self.developingProfile = res.developing
-                        self.developingProfiles = res.developingProfiles
-                        self.patterns = SessionFootprintCoordinator.shared.scanConfluentPatterns(bars: activeBars, keyLevels: res.levels)
-                    }
                 } else {
                     emptyLoadingView
                 }
