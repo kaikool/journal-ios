@@ -41,7 +41,7 @@ public struct TradeJournalApp: App {
                 }
                 SupabaseRealtimeService.shared.connect()
             }
-            .onChange(of: scenePhase) { newPhase in
+            .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
                     SupabaseRealtimeService.shared.connect()
                     Task { @MainActor in

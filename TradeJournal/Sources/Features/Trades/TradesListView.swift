@@ -73,7 +73,12 @@ public struct TradesListView: View {
             }
         }
         
-        let sorted = list.sorted { $0.openedAt > $1.openedAt }
+        // Pin open positions to the top so active MT5 trades are always immediately visible
+        let sorted = list.sorted { a, b in
+            if a.status == .open && b.status != .open { return true }
+            if a.status != .open && b.status == .open { return false }
+            return a.openedAt > b.openedAt
+        }
         cache.lastFilterKey = key
         cache.lastFilteredTrades = sorted
         return sorted
@@ -256,10 +261,16 @@ public struct TradesListView: View {
     
     @ViewBuilder
     private var searchAndStatusFilter: some View {
-        AppSegmentedBar(
+        let openCount = scopedTrades.filter { $0.status == .open }.count
+        return AppSegmentedBar(
             selection: $statusFilter,
             items: TradeStatusFilter.allCases,
-            titleFor: { $0.rawValue },
+            titleFor: { filter in
+                if filter == .open && openCount > 0 {
+                    return "Open (\(openCount))"
+                }
+                return filter.rawValue
+            },
             height: 34
         )
         .padding(.vertical, 2)

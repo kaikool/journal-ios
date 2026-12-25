@@ -358,6 +358,13 @@ public struct NavigationDrawerView: View {
                 
                 Spacer()
                 
+                if tab == .trades {
+                    let openCount = dataStore.filteredTrades.filter { $0.status == .open }.count
+                    if openCount > 0 {
+                        AppBadge("\(openCount)", style: .profit)
+                    }
+                }
+                
                 // Active Indicator
                 if isActive {
                     Image(systemName: "chevron.right")
@@ -399,7 +406,7 @@ public struct NavigationDrawerView: View {
                         .animation(dataStore.isSyncing ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: dataStore.isSyncing)
                     
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Cloud & Broker Sync")
+                        Text("Supabase Live Sync")
                             .font(AppTypography.rowTitle)
                             .foregroundColor(AppColors.primaryText)
                         

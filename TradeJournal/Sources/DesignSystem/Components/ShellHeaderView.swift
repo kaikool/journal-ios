@@ -8,6 +8,7 @@ import SwiftUI
 public struct ShellHeaderView: View {
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
+    @ObservedObject private var realtime = SupabaseRealtimeService.shared
     
     @State private var showPreTradeAnalysis: Bool = false
     @State private var showAiReflection: Bool = false
@@ -300,6 +301,9 @@ public struct ShellHeaderView: View {
     @ViewBuilder
     private var trailingActionSlot: some View {
         HStack(spacing: 8) {
+            // Subtle Live Realtime indicator dot (tap to open Connections)
+            realtimeStatusDot
+            
             // Optional Search Toggle Button for Searchable Screens
             if hasSearchCapability {
                 searchToggleButton
@@ -402,6 +406,29 @@ public struct ShellHeaderView: View {
     }
     
     // MARK: - Trailing Action Buttons
+    
+    private var realtimeStatusDot: some View {
+        let dotColor: Color = {
+            switch realtime.state {
+            case .connected: return AppColors.profit
+            case .connecting, .reconnecting: return AppColors.brand
+            case .disconnected: return AppColors.secondaryText.opacity(0.6)
+            }
+        }()
+        return Button {
+            NativeHaptics.lightImpact()
+            env.settingsActiveSection = .connections
+            env.selectedTab = .settings
+        } label: {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 8, height: 8)
+                .padding(6)
+                .contentShape(Circle())
+        }
+        .buttonStyle(PlainButtonStyle())
+        .accessibilityLabel("Realtime status: \(realtime.state.rawValue)")
+    }
     
     private var notificationBellButton: some View {
         Button {

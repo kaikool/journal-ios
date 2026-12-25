@@ -70,6 +70,12 @@ public struct ConnectionsSettingsView: View {
                                     .font(AppTypography.caption)
                                     .foregroundColor(realtimeColor)
                             }
+
+                            if let lastEvent = realtime.lastEventDate {
+                                Text("Last event: \(Formatters.formatTime(lastEvent))")
+                                    .font(AppTypography.captionMicro)
+                                    .foregroundColor(AppColors.secondaryText)
+                            }
                         }
 
                         Spacer()
