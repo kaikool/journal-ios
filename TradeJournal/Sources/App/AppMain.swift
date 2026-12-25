@@ -9,6 +9,11 @@ public struct TradeJournalApp: App {
     public init() {
         AppNotificationManager.shared.configure()
         Task { @MainActor in
+            let purgeKey = "notifications_purged_legacy_v1"
+            if !UserDefaults.standard.bool(forKey: purgeKey) {
+                AppNotificationManager.shared.removeAllNotifications()
+                UserDefaults.standard.set(true, forKey: purgeKey)
+            }
             AppNotificationCoordinator.shared.schedulePreSessionRoutines(timeZone: AppEnvironment.shared.currentTimeZone)
         }
     }
