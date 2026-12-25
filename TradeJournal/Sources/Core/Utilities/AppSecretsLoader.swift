@@ -108,18 +108,5 @@ public enum AppSecretsLoader {
         if let oandaAcc = loadBundledSecret(named: "OANDA_ACCOUNT_ID"), !oandaAcc.isEmpty {
             UserDefaults.standard.set(oandaAcc, forKey: "oanda_account_id")
         }
-        if let exnAcc = loadBundledSecret(named: "EXNESS_ACCOUNT_ID"), !exnAcc.isEmpty {
-            UserDefaults.standard.set(exnAcc, forKey: "exness_account_id")
-        }
-        if let exnHost = loadBundledSecret(named: "EXNESS_HOST"), !exnHost.isEmpty {
-            UserDefaults.standard.set(exnHost, forKey: "exness_api_host")
-        } else {
-            let current = UserDefaults.standard.string(forKey: "exness_api_host")
-            if current == nil || current == "https://api.exness.com" {
-                UserDefaults.standard.set("https://api.exness-api.com", forKey: "exness_api_host")
-            }
-        }
-        
-        ExnessService.shared.loadSettings()
     }
 }

@@ -121,11 +121,6 @@ extension AIPromptBuilder {
             maxItems: 4
         )
         
-        let researchBlock = AIResearchWorkspaceEngine.shared.formatProjectsForPrompt(
-            symbol: trade.symbol,
-            isVi: isVi
-        )
-        
         let executionBlockVi = hasExecutedTrade ? """
         [THÔNG TIN LỆNH THỰC TẾ]:
         - Mã vé lệnh (Order Ticket): #\(ticketStr)
@@ -202,7 +197,7 @@ extension AIPromptBuilder {
             \"\"\"
             \(noteContent)
             \"\"\"
-            \(lessonsBlock)\(researchBlock)\(questionBlock)
+            \(lessonsBlock)\(questionBlock)
             
             CẤU TRÚC PHẢN HỒI:
             
@@ -233,7 +228,7 @@ extension AIPromptBuilder {
             \"\"\"
             \(noteContent)
             \"\"\"
-            \(lessonsBlock)\(researchBlock)\(questionBlock)
+            \(lessonsBlock)\(questionBlock)
             
             STRUCTURE:
             

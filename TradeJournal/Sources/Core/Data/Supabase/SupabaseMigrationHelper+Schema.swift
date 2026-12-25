@@ -25,7 +25,7 @@ extension SupabaseService {
             "ibkr_sync_time_zone" text,
             "snapshot_json" text,
             "archived_at" text,
-            "created_at" text NOT NULL
+            "created_at" text DEFAULT timezone('utc'::text, now()) NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS "executions" (
@@ -42,7 +42,7 @@ extension SupabaseService {
             "source" text NOT NULL,
             "import_metadata_json" text,
             "content_hash" text NOT NULL,
-            "created_at" text NOT NULL
+            "created_at" text DEFAULT timezone('utc'::text, now()) NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS "trades" (

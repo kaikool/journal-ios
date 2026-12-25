@@ -43,20 +43,13 @@ public final class SyncManager: ObservableObject {
     private init() {
         // Load saved quick sync options
         if let data = AppSettingsStore.shared.quickSyncOptionsData,
-           var decoded = try? JSONDecoder().decode(SyncOptions.self, from: data) {
-            // Ensure Exness is enabled if configured
-            if !decoded.enabledProviderIds.contains("exness") {
-                decoded.enabledProviderIds.insert("exness")
-            }
+           let decoded = try? JSONDecoder().decode(SyncOptions.self, from: data) {
             self.savedQuickSyncOptions = decoded
         } else {
             self.savedQuickSyncOptions = .default
         }
         
         // Register core built-in providers
-        register(provider: ExnessSyncProvider())
-        register(provider: CTraderSyncProvider())
-        register(provider: The5ersSyncProvider())
         register(provider: SupabaseSyncProvider())
     }
     
@@ -89,8 +82,6 @@ public final class SyncManager: ObservableObject {
         self.isCancelledByUser = true
         activeSyncTask?.cancel()
         activeSyncTask = nil
-        The5ersService.shared.cancelSync()
-        CTraderService.shared.cancelSync()
         self.isSyncing = false
         self.currentProgress = "Synchronization cancelled."
         TradeDataStore.shared.isSyncing = false

@@ -59,10 +59,9 @@ extension TradeDataStore {
             await ForexFactoryService.shared.syncWithSupabase()
         }
 
-        // 11. Synchronize AI Long-Term Memories & Research Projects with Supabase asynchronously
+        // 11. Synchronize AI Long-Term Memories with Supabase asynchronously
         Task.detached(priority: .utility) {
             await AIAdvisorMemoryEngine.shared.syncWithRemote()
-            await AIResearchWorkspaceEngine.shared.syncWithRemote()
         }
 
         if Task.isCancelled {

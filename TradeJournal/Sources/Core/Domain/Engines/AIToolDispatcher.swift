@@ -121,37 +121,14 @@ public enum AIToolDispatcher {
         )
     }
     
-    // MARK: - 3. Query Research Projects Tool
+    // MARK: - 3. Query Research Projects Tool (retired)
     private static func executeQueryResearchProjects(call: AIToolCall) -> AIToolResult {
-        struct Args: Codable {
-            let symbol: String?
-        }
-        let args = (try? JSONDecoder().decode(Args.self, from: call.argumentsJson.data(using: .utf8) ?? Data()))
-        let projects = AIResearchWorkspaceEngine.shared.getActiveProjects(symbol: args?.symbol)
-        
-        var items: [[String: Any]] = []
-        var mdLines: [String] = ["| Dự án | Trạng thái | Giả thuyết | Tiến độ mẫu | Win Rate |", "| :--- | :--- | :--- | :--- | :--- |"]
-        
-        for p in projects {
-            let wrStr = p.winRate.map { String(format: "%.1f%%", $0) } ?? "N/A"
-            items.append([
-                "title": p.title,
-                "status": p.status.rawValue,
-                "hypothesis": p.hypothesis,
-                "sampleCount": p.sampleCount,
-                "targetSamples": p.criteria.minSampleSize,
-                "winRate": wrStr
-            ])
-            mdLines.append("| \(p.title) | \(p.status.titleVi) | \(p.hypothesis) | \(p.sampleCount)/\(p.criteria.minSampleSize) | \(wrStr) |")
-        }
-        
-        let outJson = (try? String(data: JSONSerialization.data(withJSONObject: items), encoding: .utf8)) ?? "[]"
         return AIToolResult(
             callId: call.id,
             toolName: .queryResearchProjects,
             isSuccess: true,
-            outputJson: outJson,
-            formattedMarkdown: mdLines.joined(separator: "\n")
+            outputJson: "[]",
+            formattedMarkdown: "No active research projects."
         )
     }
     

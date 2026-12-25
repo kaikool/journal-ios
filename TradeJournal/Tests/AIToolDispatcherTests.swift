@@ -36,12 +36,6 @@ final class AIToolDispatcherTests: XCTestCase {
     }
     
     func testQueryResearchProjectsToolExecution() async {
-        AIResearchWorkspaceEngine.shared.createProject(
-            title: "H4 Liquidity Study",
-            hypothesis: "Sweeps produce 2R targets",
-            criteria: AIResearchSampleCriteria(symbols: ["XAUUSD"], minSampleSize: 20)
-        )
-        
         let call = AIToolCall(
             name: .queryResearchProjects,
             argumentsJson: "{\"symbol\":\"XAUUSD\"}"
@@ -50,7 +44,6 @@ final class AIToolDispatcherTests: XCTestCase {
         
         XCTAssertTrue(result.isSuccess)
         XCTAssertEqual(result.toolName, .queryResearchProjects)
-        XCTAssertTrue(result.formattedMarkdown.contains("H4 Liquidity Study"))
     }
     
     func testQueryTradesToolExecutionWithEmptyDataset() async {

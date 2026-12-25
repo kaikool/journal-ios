@@ -499,23 +499,10 @@ extension TradeDataStore {
             AppLogger.warning("Supabase attachments warning: \(error.localizedDescription)")
         }
 
-        // 6. Synchronize Settings (The5ers Token, AI Configuration)
+        // 6. Synchronize Settings (AI Configuration)
         do {
             let remoteSettings = try await SupabaseService.shared.fetchSettings()
             var localSettingsToUpload: [JournalSettingRecord] = []
-            
-            // Sync The5ers MCP Token across devices (token lives in the Keychain, never in UserDefaults)
-            let localToken: String = {
-                let live = The5ersService.shared.mcpToken
-                return live.isEmpty ? (KeychainManager.get(forKey: "the5ers_mcp_token") ?? "") : live
-            }()
-            if let remoteToken = remoteSettings.first(where: { $0.key == "the5ers_mcp_token" })?.value, !remoteToken.isEmpty {
-                if localToken.isEmpty {
-                    The5ersService.shared.configure(token: remoteToken)
-                }
-            } else if !localToken.isEmpty {
-                localSettingsToUpload.append(JournalSettingRecord(key: "the5ers_mcp_token", value: localToken))
-            }
             
 
             // Sync AI Configuration across devices

@@ -18,8 +18,6 @@ public struct AIReflectionView: View {
     @State private var showTraderProfileSheet: Bool = false
     @State private var showPreTradeSheet: Bool = false
     @State private var showBehaviorLeaksSheet: Bool = false
-    @State private var showMemoryManagementSheet: Bool = false
-    @State private var showResearchWorkspaceSheet: Bool = false
     @State private var selectedChartImage: UIImage? = nil
     @State private var showPhotoPicker: Bool = false
     
@@ -70,14 +68,6 @@ public struct AIReflectionView: View {
                             }
                         )
                     } else {
-                        // 2B. AI Intelligence Hub (Long-term Memory & Research Lab)
-                        AIReflectionIntelligenceCards(
-                            memoryCount: AIAdvisorMemoryEngine.shared.allMemories.count,
-                            projectCount: AIResearchWorkspaceEngine.shared.getActiveProjects().count,
-                            onOpenMemory: { showMemoryManagementSheet = true },
-                            onOpenResearch: { showResearchWorkspaceSheet = true }
-                        )
-                        
                         // 2C. Pre-Trade Forward-Looking Bias Card
                         AIReflectionPreTradeBanner(onOpenPreTrade: { showPreTradeSheet = true })
                         
@@ -130,12 +120,6 @@ public struct AIReflectionView: View {
             }
             .sheet(isPresented: $showBehaviorLeaksSheet) {
                 TraderBehavioralLeaksSheet()
-            }
-            .sheet(isPresented: $showMemoryManagementSheet) {
-                AIMemoryManagementSheet()
-            }
-            .sheet(isPresented: $showResearchWorkspaceSheet) {
-                AIResearchWorkspaceSheet()
             }
             .sheet(isPresented: $showPhotoPicker) {
                 UIKitImagePicker(isPresented: $showPhotoPicker) { data, _ in

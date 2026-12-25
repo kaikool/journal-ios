@@ -132,37 +132,6 @@ public extension SupabaseProviding {
     }
 }
 
-/// Protocol abstracting The5ers prop firm MCP & sync integration.
-public protocol The5ersServiceProviding: AnyObject, Sendable {
-    func configure(token: String)
-    func disconnect()
-    func cancelSync()
-    func startOAuthLogin() async throws -> String
-    func refreshAccessTokenIfNeeded() async throws -> String?
-    func ensureInitialized() async throws
-    func pingMcpConnection() async throws -> (success: Bool, message: String)
-    func refreshAvailableTools() async
-    func callMcpTool(name: String, arguments: [String: Any]) async throws -> [String: Any]
-}
-
-public extension The5ersServiceProviding {
-    func callMcpTool(name: String) async throws -> [String: Any] {
-        try await callMcpTool(name: name, arguments: [:])
-    }
-}
-
-/// Protocol abstracting Exness broker trade reconciliation and API sync.
-public protocol ExnessServiceProviding: AnyObject, Sendable {
-    func loadSettings()
-    func saveCredentials(host: String, accountId: String, apiKey: String, privateKey: String)
-    func getStoredPrivateKey() -> String
-    func disconnect()
-    func syncServerTimeIfNeeded() async
-    func resolveAccessPoint() async -> String
-    func syncAccountWithDataStore()
-    func testConnection() async throws -> (success: Bool, message: String)
-}
-
 /// Protocol abstracting economic calendar data retrieval.
 public protocol ForexFactoryProviding: AnyObject, Sendable {
     func fetchEventsIfNeeded(force: Bool) async
@@ -188,8 +157,6 @@ public final class AppServices: @unchecked Sendable {
     private var _marketData: any MarketDataProviding = MarketDataService.shared
     private var _aiReflection: any AIReflectionProviding = AIReflectionService.shared
     private var _supabase: any SupabaseProviding = SupabaseService.shared
-    private var _the5ers: any The5ersServiceProviding = The5ersService.shared
-    private var _exness: any ExnessServiceProviding = ExnessService.shared
     private var _forexFactory: any ForexFactoryProviding = ForexFactoryService.shared
 
     public var marketData: any MarketDataProviding {
@@ -205,16 +172,6 @@ public final class AppServices: @unchecked Sendable {
     public var supabase: any SupabaseProviding {
         get { lock.lock(); defer { lock.unlock() }; return _supabase }
         set { lock.lock(); defer { lock.unlock() }; _supabase = newValue }
-    }
-
-    public var the5ers: any The5ersServiceProviding {
-        get { lock.lock(); defer { lock.unlock() }; return _the5ers }
-        set { lock.lock(); defer { lock.unlock() }; _the5ers = newValue }
-    }
-
-    public var exness: any ExnessServiceProviding {
-        get { lock.lock(); defer { lock.unlock() }; return _exness }
-        set { lock.lock(); defer { lock.unlock() }; _exness = newValue }
     }
 
     public var forexFactory: any ForexFactoryProviding {

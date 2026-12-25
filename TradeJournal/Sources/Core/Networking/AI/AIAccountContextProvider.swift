@@ -99,25 +99,11 @@ public enum AIAccountContextProvider {
         }
         
         // 3. Prop Firm Risk & Capital Preservation Rules
-        let isExnessAccount = (accountObj?.broker.lowercased() == "exness") ||
-                              activeAccId.contains("exness") ||
-                              (ExnessService.shared.isConnected && (activeAccId.isEmpty || activeAccId == "default-acc" || activeAccId == "all"))
-        
-        let currency: String = {
-            if isExnessAccount && !ExnessService.shared.currency.isEmpty {
-                return ExnessService.shared.currency
-            }
-            return accountObj?.currency ?? propObj?.currency ?? dataStore.currencyConversion.reportingCurrency
-        }()
+        let currency: String = accountObj?.currency ?? propObj?.currency ?? dataStore.currencyConversion.reportingCurrency
         
         let totalClosedNetPnl = accountTrades.filter { $0.status != .open || $0.closedAt != nil }.reduce(Decimal.zero) { $0 + $1.netPnl }
         
         let balance: Decimal? = {
-            // Priority 1: Direct live balance from ExnessService if connected
-            if isExnessAccount && ExnessService.shared.balance > 0 {
-                return ExnessService.shared.balance
-            }
-            
             if let prop = propObj {
                 if let minor = prop.balanceMinor ?? prop.sizeMinor {
                     return Decimal(minor) / 100
@@ -125,12 +111,8 @@ public enum AIAccountContextProvider {
             }
             
             if let acc = accountObj {
-                // If it's a synced broker account (e.g. Exness, cTrader), its stored balance is already the live net balance from the broker.
-                // Do NOT add historical closed trades net PnL to an already-current synced balance!
+                // If it's a synced broker account, its stored balance is already the live net balance from the broker.
                 if acc.kind == .sync || acc.broker.lowercased() == "exness" {
-                    if acc.broker.lowercased() == "exness" && ExnessService.shared.balance > 0 {
-                        return ExnessService.shared.balance
-                    }
                     return acc.initialBalance
                 }
                 return acc.initialBalance + totalClosedNetPnl
@@ -138,9 +120,6 @@ public enum AIAccountContextProvider {
             
             let activeAcc = dataStore.mostRecentActiveAccount ?? dataStore.visibleAccounts.first ?? dataStore.accounts.first
             if let acc = activeAcc {
-                if acc.broker.lowercased() == "exness" && ExnessService.shared.balance > 0 {
-                    return ExnessService.shared.balance
-                }
                 if acc.kind == .sync || acc.broker.lowercased() == "exness" {
                     return acc.initialBalance
                 }
@@ -158,18 +137,10 @@ public enum AIAccountContextProvider {
                 return total
             }
             
-            // Fallback to ExnessService directly if connected
-            if ExnessService.shared.isConnected && ExnessService.shared.balance > 0 {
-                return ExnessService.shared.balance
-            }
-            
             return nil
         }()
         
         let equity: Decimal? = {
-            if isExnessAccount && ExnessService.shared.equity > 0 {
-                return ExnessService.shared.equity
-            }
             if let prop = propObj {
                 if let minor = prop.equityMinor ?? prop.balanceMinor ?? prop.sizeMinor {
                     return Decimal(minor) / 100
@@ -249,7 +220,7 @@ public enum AIAccountContextProvider {
             weekToDateTradesCount: wtdTrades.count,
             monthToDateNetPnl: netPnlMtd,
             monthToDateTradesCount: mtdTrades.count,
-            accountName: accountObj?.name ?? propObj?.name ?? (isExnessAccount && ExnessService.shared.isConnected ? (!ExnessService.shared.accountName.isEmpty ? ExnessService.shared.accountName : "Exness (\(ExnessService.shared.accountId))") : nil),
+            accountName: accountObj?.name ?? propObj?.name,
             propFirmName: propObj?.firm,
             accountCurrency: currency,
             balance: balance,
