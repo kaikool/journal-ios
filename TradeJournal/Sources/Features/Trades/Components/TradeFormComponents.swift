@@ -252,7 +252,7 @@ public struct TradePlaybookRulesCard: View {
                 },
                 iconFor: { id in id.isEmpty ? "minus.circle" : "book.pages" }
             )
-            .onChange(of: selectedPlaybookId) { newId in
+            .onChange(of: selectedPlaybookId) { _, newId in
                 if let pb = playbooks.first(where: { $0.id == newId }) {
                     for rule in pb.rules {
                         if ruleAssessments[rule] == nil {

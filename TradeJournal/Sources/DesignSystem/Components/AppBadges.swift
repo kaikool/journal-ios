@@ -27,7 +27,7 @@ public struct AppRatioBar: View {
                 animatedRatio = greenRatio
             }
         }
-        .onChange(of: greenRatio) { newRatio in
+        .onChange(of: greenRatio) { _, newRatio in
             withAnimation(AppAnimations.sheetSpring) {
                 animatedRatio = newRatio
             }

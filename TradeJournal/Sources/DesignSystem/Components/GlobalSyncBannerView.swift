@@ -64,13 +64,13 @@ public struct GlobalSyncBannerView: View {
                 }
             }
         }
-        .onChange(of: dataStore.lastSyncSummary) { _ in
+        .onChange(of: dataStore.lastSyncSummary) { _, _ in
             isDismissed = false
             if !dataStore.isSyncing {
                 scheduleAutoDismiss()
             }
         }
-        .onChange(of: dataStore.lastSyncError) { _ in
+        .onChange(of: dataStore.lastSyncError) { _, _ in
             isDismissed = false
         }
         .animation(AppAnimations.springStandard, value: dataStore.isSyncing)

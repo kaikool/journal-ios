@@ -302,7 +302,7 @@ public struct DailyBarsView: View {
                         }
                     }
                 }
-                .onChange(of: selectedDateObj) { newDate in
+                .onChange(of: selectedDateObj) { _, newDate in
                     if let d = activeDatum?.date, d != lastHapticDate {
                         lastHapticDate = d
                         NativeHaptics.selection()

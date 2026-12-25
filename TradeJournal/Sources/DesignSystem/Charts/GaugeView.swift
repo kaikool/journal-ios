@@ -103,7 +103,7 @@ public struct GaugeView: View {
                 }
             }
         }
-        .onChange(of: targetRatio) { newRatio in
+        .onChange(of: targetRatio) { _, newRatio in
             withAnimation(AppAnimations.sheetSpring) {
                 animatedRatio = newRatio
             }

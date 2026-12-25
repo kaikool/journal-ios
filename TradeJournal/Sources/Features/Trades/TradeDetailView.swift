@@ -285,7 +285,7 @@ public struct TradeDetailView: View {
                 self.selectedPlaybookId = updated.playbookId ?? ""
             }
         }
-        .onChange(of: dataStore.trades) { newTrades in
+        .onChange(of: dataStore.trades) { _, newTrades in
             if let fresh = newTrades.first(where: { $0.key == trade.key }) {
                 self.trade = fresh
             }

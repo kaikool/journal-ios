@@ -55,7 +55,7 @@ public struct NotebookEditorSheet: View {
                     AppTextField("Title", text: $title)
                         .padding(.horizontal, 16)
                         .padding(.top, 14)
-                        .onChange(of: title) { _ in scheduleAutoSave() }
+                        .onChange(of: title) { _, _ in scheduleAutoSave() }
                     
                     HStack(spacing: 8) {
                         let folderOptions = activeFolders.filter { $0.id != NotebookEngine.systemFolderAll }.map { $0.id }
@@ -66,7 +66,7 @@ public struct NotebookEditorSheet: View {
                             titleFor: { id in activeFolders.first(where: { $0.id == id })?.name ?? id },
                             height: 34
                         )
-                        .onChange(of: selectedFolderId) { _ in
+                        .onChange(of: selectedFolderId) { _, _ in
                             hasPendingChanges = true
                             flushSave()
                         }
@@ -82,7 +82,7 @@ public struct NotebookEditorSheet: View {
                             height: 34
                         )
                         .frame(width: 170)
-                        .onChange(of: isPreviewMode) { _ in
+                        .onChange(of: isPreviewMode) { _, _ in
                             flushSave()
                         }
                     }

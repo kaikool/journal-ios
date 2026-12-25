@@ -66,7 +66,7 @@ public struct MarketCandleChartView: View {
                             viewport.resetViewport(barsCount: bars.count, plotWidth: pw, defaultVisibleBars: defaultVisibleBars)
                         }
                     }
-                    .onChange(of: bars.count) { _ in
+                    .onChange(of: bars.count) { _, _ in
                         if !bars.isEmpty {
                             viewport.resetViewport(barsCount: bars.count, plotWidth: viewport.currentPlotWidth, defaultVisibleBars: defaultVisibleBars)
                         }

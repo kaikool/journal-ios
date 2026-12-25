@@ -254,7 +254,7 @@ public struct TimeHeatmapView: View {
                     }
                 }
                 .frame(height: 75)
-                .onChange(of: selectedHourKey) { newHour in
+                .onChange(of: selectedHourKey) { _, newHour in
                     if let h = newHour, h != lastHapticHour {
                         lastHapticHour = h
                         NativeHaptics.selection()

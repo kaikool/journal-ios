@@ -235,7 +235,7 @@ public struct PropFirmLedgerView: View {
                 selectedCurrency = first
             }
         }
-        .onChange(of: availableCurrencies) { newCurrs in
+        .onChange(of: availableCurrencies) { _, newCurrs in
             if !newCurrs.contains(selectedCurrency), let first = newCurrs.first {
                 selectedCurrency = first
             }

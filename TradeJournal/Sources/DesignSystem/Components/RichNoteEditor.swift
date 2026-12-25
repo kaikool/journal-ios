@@ -223,7 +223,7 @@ public struct RichNoteEditor: View {
                 .scrollContentBackground(.hidden)
                 .padding(6)
                 .frame(minHeight: minHeight)
-                .onChange(of: text) { newValue in
+                .onChange(of: text) { _, newValue in
                     let handled = NoteFormattingEngine.handleNewline(text: newValue, oldValue: previousText)
                     if handled != newValue {
                         text = handled

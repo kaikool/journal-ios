@@ -90,7 +90,7 @@ public struct AiSettingsView: View {
                             iconFor: { _ in "globe" },
                             height: 34
                         )
-                        .onChange(of: language) { _ in
+                        .onChange(of: language) { _, _ in
                             saveSettings()
                         }
                     }

@@ -66,7 +66,7 @@ public struct GeneralSettingsView: View {
                     icon: "iphone.radiowaves.left.and.right",
                     isOn: $env.isHapticsEnabled
                 )
-                    .onChange(of: env.isHapticsEnabled) { enabled in
+                    .onChange(of: env.isHapticsEnabled) { _, enabled in
                         if enabled {
                             NativeHaptics.success()
                         }

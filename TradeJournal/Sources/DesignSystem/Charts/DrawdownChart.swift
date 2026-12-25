@@ -151,7 +151,7 @@ public struct DrawdownChart: View {
                         }
                     }
                 }
-                .onChange(of: selectedDate) { newDate in
+                .onChange(of: selectedDate) { _, newDate in
                     if let target = newDate,
                        let match = points.min(by: { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }),
                        match.id != lastHapticPointId {

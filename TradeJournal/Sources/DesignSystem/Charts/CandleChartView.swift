@@ -101,7 +101,7 @@ public struct CandleChartView: View {
                                 viewport.resetViewport(barsCount: visibleBars.count, plotWidth: plotW, defaultVisibleBars: defaultVisibleBars)
                             }
                         }
-                        .onChange(of: visibleBars.count) { _ in
+                        .onChange(of: visibleBars.count) { _, _ in
                             if !visibleBars.isEmpty {
                                 viewport.resetViewport(barsCount: visibleBars.count, plotWidth: viewport.currentPlotWidth, defaultVisibleBars: defaultVisibleBars)
                             }

@@ -162,7 +162,7 @@ public struct SessionBreakdownChart: View {
                             }
                         }
                     }
-                    .onChange(of: selectedSession) { newSession in
+                    .onChange(of: selectedSession) { _, newSession in
                         if let s = newSession, s != lastHapticSession {
                             lastHapticSession = s
                             NativeHaptics.selection()

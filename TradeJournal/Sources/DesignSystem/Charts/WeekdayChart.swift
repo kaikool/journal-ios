@@ -146,7 +146,7 @@ public struct WeekdayChart: View {
                             }
                         }
                     }
-                    .onChange(of: selectedDay) { newDay in
+                    .onChange(of: selectedDay) { _, newDay in
                         if let d = newDay, d != lastHapticDay {
                             lastHapticDay = d
                             NativeHaptics.selection()
