@@ -32,13 +32,17 @@ public enum TradeDeduplicator {
             if seenIds.contains(fill.id) || seenHashes.contains(fill.contentHash) {
                 continue
             }
-            let semantic = executionSemanticKey(for: fill)
-            if seenSemantics.contains(semantic) {
-                continue
+            // Distinct MT5 deals are uniquely keyed by deal ticket (`mt5-<ticket>`), so simultaneous fills
+            // opened in the same second with identical lot size and price must not be collapsed.
+            if !fill.id.hasPrefix("mt5-") {
+                let semantic = executionSemanticKey(for: fill)
+                if seenSemantics.contains(semantic) {
+                    continue
+                }
+                seenSemantics.insert(semantic)
             }
             seenIds.insert(fill.id)
             seenHashes.insert(fill.contentHash)
-            seenSemantics.insert(semantic)
             cleaned.append(fill)
         }
         return cleaned
@@ -78,10 +82,12 @@ public enum TradeDeduplicator {
                 continue
             }
             
-            // Distinct The5ers positions that were explicitly disambiguated with a provider ticket or entry hash
+            // Distinct provider-ticketed positions (The5ers tickets/entry hashes and MT5 position IDs)
             // must never be collapsed by semantic similarity (e.g. MT5 partial closes or simultaneous split orders).
-            let hasExplicitThe5ersDiscriminator = trade.key.hasPrefix("the5ers_") && (trade.key.contains("|provider:") || trade.key.contains("|entry:"))
-            if !hasExplicitThe5ersDiscriminator {
+            let hasExplicitTicketDiscriminator =
+                (trade.key.hasPrefix("the5ers_") && (trade.key.contains("|provider:") || trade.key.contains("|entry:"))) ||
+                trade.key.hasPrefix("mt5_")
+            if !hasExplicitTicketDiscriminator {
                 let openSec = Int64(trade.openedAt.timeIntervalSince1970.rounded())
                 let closedSec = trade.closedAt.map { Int64($0.timeIntervalSince1970.rounded()) } ?? 0
                 let qtyStr = NSDecimalNumber(decimal: trade.quantity).stringValue

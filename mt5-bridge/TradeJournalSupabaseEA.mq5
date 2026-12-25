@@ -3,7 +3,7 @@
 //|        Pushes MT5 deals & trades straight to Supabase Realtime   |
 //+------------------------------------------------------------------+
 #property copyright "TradeJournal"
-#property version   "1.00"
+#property version   "1.10"
 #property strict
 
 //--- Inputs (configure in MT5 EA properties)
@@ -14,7 +14,9 @@ input string   InpAccountId           = "mt5-vps-01";                       // U
 input string   InpAccountName         = "MT5 VPS";                          // Display name in app
 input string   InpBrokerName          = "Exness";                           // Broker name
 input string   InpAccountCurrency     = "USD";                              // Account currency
-input int      InpHistoryDaysOnStart  = 0;                                  // Backfill last N days on init (0 = skip)
+input datetime InpStartDate           = D'1970.01.01 00:00';                // Start date for history sync (1970.01.01 = skip)
+
+string g_lastOpenSignature = "";
 
 //+------------------------------------------------------------------+
 //| Lifecycle                                                        |
@@ -30,11 +32,27 @@ int OnInit()
    if(!UpsertAccount())
       Print("[TradeJournal] WARNING: Failed to upsert account on init. Verify WebRequest URL whitelist.");
 
-   if(InpHistoryDaysOnStart > 0)
-      SyncRecentHistory(InpHistoryDaysOnStart);
+   if(InpStartDate > D'1970.01.01 00:00')
+      SyncHistoryFrom(InpStartDate);
 
-   Print("[TradeJournal] Ready. Listening for live MT5 deals...");
+   // Always sync every currently active position on startup (including rapid-fire or older ones)
+   SyncOpenPositions(true);
+
+   // Periodic safety check every 30s to catch any missed rapid-fire open positions
+   EventSetTimer(30);
+
+   Print("[TradeJournal] Ready. Listening for live MT5 deals & open positions...");
    return(INIT_SUCCEEDED);
+}
+
+void OnDeinit(const int reason)
+{
+   EventKillTimer();
+}
+
+void OnTimer()
+{
+   SyncOpenPositions(false);
 }
 
 //+------------------------------------------------------------------+
@@ -52,30 +70,134 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       datetime now = TimeCurrent();
       HistorySelect(now - 86400, now + 60);
       if(!HistoryDealSelect(trans.deal))
+      {
+         // Fallback: still sync active positions so rapid-fire entries are never missed
+         SyncOpenPositions(true);
          return;
+      }
    }
 
    ProcessDeal(trans.deal);
 }
 
 //+------------------------------------------------------------------+
-//| Backfill recent deals on startup                                 |
+//| Sync all currently active MT5 positions (handles rapid entries)  |
 //+------------------------------------------------------------------+
-void SyncRecentHistory(int days)
+void SyncOpenPositions(bool force)
 {
-   datetime toTime   = TimeCurrent() + 60;
-   datetime fromTime = toTime - (datetime)days * 86400;
+   int total = PositionsTotal();
+   string sig = StringFormat("%d|", total);
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      if(!PositionSelectByTicket(ticket)) continue;
+      sig += StringFormat("%I64u:%.4f:%.5f:%.5f:%.5f|",
+                          ticket,
+                          PositionGetDouble(POSITION_VOLUME),
+                          PositionGetDouble(POSITION_PRICE_OPEN),
+                          PositionGetDouble(POSITION_SL),
+                          PositionGetDouble(POSITION_TP));
+   }
+
+   if(!force && sig == g_lastOpenSignature)
+      return;
+
+   int synced = 0;
+   for(int i = 0; i < total; i++)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0) continue;
+      if(!PositionSelectByTicket(ticket)) continue;
+
+      long   posType   = PositionGetInteger(POSITION_TYPE);
+      string symbol    = PositionGetString(POSITION_SYMBOL);
+      double volume    = PositionGetDouble(POSITION_VOLUME);
+      double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+      double sl        = PositionGetDouble(POSITION_SL);
+      double tp        = PositionGetDouble(POSITION_TP);
+      double swap      = PositionGetDouble(POSITION_SWAP);
+      double profit    = PositionGetDouble(POSITION_PROFIT);
+      long   openSec   = PositionGetInteger(POSITION_TIME);
+      long   posId     = PositionGetInteger(POSITION_IDENTIFIER);
+      if(posId == 0) posId = (long)ticket;
+
+      string direction = (posType == POSITION_TYPE_BUY) ? "long" : "short";
+      string openedIso = FormatIsoUtc((datetime)openSec);
+      string tradeKey  = StringFormat("mt5_%s_%I64d", InpAccountId, posId);
+
+      // Include SL/TP only when non-zero
+      string slField = (sl > 0) ? StringFormat(",\"stop_loss\":\"%.8f\"", sl) : "";
+      string tpField = (tp > 0) ? StringFormat(",\"profit_target\":\"%.8f\"", tp) : "";
+
+      string tradeJson = StringFormat(
+         "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\","
+         "\"direction\":\"%s\",\"status\":\"open\",\"opened_at\":\"%s\","
+         "\"quantity\":\"%.8f\",\"open_quantity\":\"%.8f\",\"avg_entry\":\"%.8f\","
+         "\"gross_pnl\":\"%.4f\",\"fees\":\"0\",\"swap\":\"%.4f\",\"net_pnl\":\"%.4f\","
+         "\"execution_count\":1,\"execution_ids_json\":\"[]\",\"exits_json\":\"[]\"%s%s}]",
+         EscapeJson(tradeKey),
+         UserIdField(),
+         EscapeJson(InpAccountId),
+         EscapeJson(symbol),
+         direction,
+         openedIso,
+         volume,
+         volume,
+         openPrice,
+         profit,
+         swap,
+         profit + swap,
+         slField,
+         tpField
+      );
+      if(SupabasePost("/rest/v1/trades", tradeJson))
+         synced++;
+   }
+
+   g_lastOpenSignature = sig;
+   if(total > 0)
+      PrintFormat("[TradeJournal] Synced %d/%d active open position(s).", synced, total);
+}
+
+//+------------------------------------------------------------------+
+//| Backfill history deals starting from InpStartDate                |
+//+------------------------------------------------------------------+
+void SyncHistoryFrom(datetime fromTime)
+{
+   datetime toTime = TimeCurrent() + 60;
+   if(fromTime >= toTime)
+   {
+      Print("[TradeJournal] InpStartDate is in the future; skipping history backfill.");
+      return;
+   }
    if(!HistorySelect(fromTime, toTime))
       return;
 
    int total = HistoryDealsTotal();
-   PrintFormat("[TradeJournal] Backfilling %d history deals from last %d day(s)...", total, days);
+   ulong tickets[];
+   ArrayResize(tickets, total);
+   int count = 0;
    for(int i = 0; i < total; i++)
    {
       ulong ticket = HistoryDealGetTicket(i);
       if(ticket > 0)
-         ProcessDeal(ticket);
+         tickets[count++] = ticket;
    }
+   ArrayResize(tickets, count);
+
+   PrintFormat("[TradeJournal] Backfilling %d history deals since %s...", count, TimeToString(fromTime, TIME_DATE|TIME_MINUTES));
+   for(int i = 0; i < count; i++)
+   {
+      if(!HistoryDealSelect(tickets[i]))
+      {
+         HistorySelect(fromTime, toTime);
+         if(!HistoryDealSelect(tickets[i]))
+            continue;
+      }
+      ProcessDeal(tickets[i]);
+   }
+   Print("[TradeJournal] History backfill finished.");
 }
 
 string UserIdField()
@@ -91,17 +213,19 @@ string UserIdField()
 bool UpsertAccount()
 {
    double balance = AccountInfoDouble(ACCOUNT_BALANCE);
+   string nowIso  = IsoUtcNow();
    string json = StringFormat(
       "[{\"id\":\"%s\",%s\"name\":\"%s\",\"broker\":\"%s\","
       "\"kind\":\"sync\",\"currency\":\"%s\",\"initial_balance\":\"%.2f\","
-      "\"profit_calc_method\":\"fifo\",\"auto_sync\":true,\"last_sync_at\":\"%s\"}]",
+      "\"profit_calc_method\":\"fifo\",\"auto_sync\":true,\"last_sync_at\":\"%s\",\"created_at\":\"%s\"}]",
       EscapeJson(InpAccountId),
       UserIdField(),
       EscapeJson(InpAccountName),
       EscapeJson(InpBrokerName),
       EscapeJson(InpAccountCurrency),
       balance,
-      IsoUtcNow()
+      nowIso,
+      nowIso
    );
    return SupabasePost("/rest/v1/accounts", json);
 }
@@ -116,7 +240,10 @@ void ProcessDeal(ulong dealTicket)
       return; // Skip balance/credit entries
 
    long entryType = HistoryDealGetInteger(dealTicket, DEAL_ENTRY);
-   if(entryType != DEAL_ENTRY_IN && entryType != DEAL_ENTRY_OUT && entryType != DEAL_ENTRY_INOUT)
+   if(entryType != DEAL_ENTRY_IN &&
+      entryType != DEAL_ENTRY_OUT &&
+      entryType != DEAL_ENTRY_INOUT &&
+      entryType != DEAL_ENTRY_OUT_BY)
       return;
 
    string symbol      = HistoryDealGetString(dealTicket, DEAL_SYMBOL);
@@ -143,7 +270,7 @@ void ProcessDeal(ulong dealTicket)
    string execJson = StringFormat(
       "[{\"id\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\","
       "\"side\":\"%s\",\"quantity\":\"%.8f\",\"price\":\"%.8f\",\"fee\":\"%.4f\","
-      "\"swap\":\"%.4f\",\"executed_at\":\"%s\",\"source\":\"sync\",\"content_hash\":\"%s\"}]",
+      "\"swap\":\"%.4f\",\"executed_at\":\"%s\",\"source\":\"sync\",\"content_hash\":\"%s\",\"created_at\":\"%s\"}]",
       EscapeJson(execId),
       UserIdField(),
       EscapeJson(InpAccountId),
@@ -154,144 +281,114 @@ void ProcessDeal(ulong dealTicket)
       absFee,
       swap,
       execTimeIso,
-      contentHash
+      contentHash,
+      execTimeIso
    );
    SupabasePost("/rest/v1/executions", execJson);
 
-   // 2. Push position trade snapshot so Realtime updates TradeJournal immediately
+   // 2. Always rebuild full position lifecycle from MT5 history so closed trades are never stuck as "open"
    string tradeKey = StringFormat("mt5_%s_%I64d", InpAccountId, positionId);
+   if(!HistorySelectByPosition(positionId))
+      return;
 
-   if(entryType == DEAL_ENTRY_IN)
+   double entryQty = 0, exitQty = 0, entryNotional = 0, exitNotional = 0;
+   double totalGross = 0, totalFee = 0, totalSwap = 0;
+   long   openedSec = 0, closedSec = dealTimeSec;
+   long   openedMs  = 0, closedMs  = dealTimeMs;
+   bool   isLong = (dealType == DEAL_TYPE_BUY);
+   int    dealCount = 0;
+   string execIdsList = "";
+
+   int posDeals = HistoryDealsTotal();
+   for(int i = 0; i < posDeals; i++)
    {
-      string direction = (dealType == DEAL_TYPE_BUY) ? "long" : "short";
-      string execIdsJson = StringFormat("[\\\"%s\\\"]", execId);
-      string tradeJson = StringFormat(
+      ulong t = HistoryDealGetTicket(i);
+      if(t == 0) continue;
+      long dt = HistoryDealGetInteger(t, DEAL_TYPE);
+      if(dt != DEAL_TYPE_BUY && dt != DEAL_TYPE_SELL) continue;
+      long en = HistoryDealGetInteger(t, DEAL_ENTRY);
+      double v = HistoryDealGetDouble(t, DEAL_VOLUME);
+      double p = HistoryDealGetDouble(t, DEAL_PRICE);
+      double c = MathAbs(HistoryDealGetDouble(t, DEAL_COMMISSION));
+      double sw = HistoryDealGetDouble(t, DEAL_SWAP);
+      double pr = HistoryDealGetDouble(t, DEAL_PROFIT);
+      long ts = HistoryDealGetInteger(t, DEAL_TIME);
+      long tms = HistoryDealGetInteger(t, DEAL_TIME_MSC);
+
+      totalGross += pr;
+      totalFee   += c;
+      totalSwap  += sw;
+
+      if(en == DEAL_ENTRY_IN)
+      {
+         if(openedSec == 0 || ts < openedSec) { openedSec = ts; openedMs = tms; isLong = (dt == DEAL_TYPE_BUY); }
+         entryQty += v;
+         entryNotional += v * p;
+      }
+      else if(en == DEAL_ENTRY_OUT || en == DEAL_ENTRY_INOUT || en == DEAL_ENTRY_OUT_BY)
+      {
+         if(ts >= closedSec) { closedSec = ts; closedMs = tms; }
+         exitQty += v;
+         exitNotional += v * p;
+      }
+
+      if(dealCount > 0) execIdsList += ",";
+      execIdsList += StringFormat("\\\"mt5-%I64u\\\"", t);
+      dealCount++;
+   }
+
+   if(openedSec == 0) openedSec = dealTimeSec;
+   if(openedMs == 0)  openedMs  = dealTimeMs;
+
+   double avgEntry = (entryQty > 0) ? (entryNotional / entryQty) : price;
+   double avgExit  = (exitQty > 0) ? (exitNotional / exitQty) : price;
+   double openQty  = MathMax(0.0, entryQty - exitQty);
+   double netPnl   = totalGross - totalFee + totalSwap;
+   long durationMs = (closedMs >= openedMs) ? (closedMs - openedMs) : 0;
+
+   string status = "open";
+   if(exitQty > 0 && openQty <= 0.0000001)
+   {
+      if(MathAbs(netPnl) <= 0.000001) status = "breakeven";
+      else status = (netPnl > 0) ? "win" : "loss";
+   }
+
+   string direction = isLong ? "long" : "short";
+   string openedIso = FormatIsoUtc((datetime)openedSec);
+   string closedIso = (status != "open") ? FormatIsoUtc((datetime)closedSec) : "";
+
+   string tradeJson;
+   if(StringLen(closedIso) > 0)
+   {
+      tradeJson = StringFormat(
          "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\","
-         "\"direction\":\"%s\",\"status\":\"open\",\"opened_at\":\"%s\","
-         "\"quantity\":\"%.8f\",\"open_quantity\":\"%.8f\",\"avg_entry\":\"%.8f\","
-         "\"gross_pnl\":\"0\",\"fees\":\"%.4f\",\"swap\":\"%.4f\",\"net_pnl\":\"%.4f\","
-         "\"execution_count\":1,\"execution_ids_json\":\"%s\",\"exits_json\":\"[]\"}]",
-         EscapeJson(tradeKey),
-         UserIdField(),
-         EscapeJson(InpAccountId),
-         EscapeJson(symbol),
-         direction,
-         execTimeIso,
-         volume,
-         volume,
-         price,
-         absFee,
-         swap,
-         -absFee + swap,
-         execIdsJson
+         "\"direction\":\"%s\",\"status\":\"%s\",\"opened_at\":\"%s\",\"closed_at\":\"%s\","
+         "\"quantity\":\"%.8f\",\"open_quantity\":\"%.8f\",\"avg_entry\":\"%.8f\",\"avg_exit\":\"%.8f\","
+         "\"gross_pnl\":\"%.4f\",\"fees\":\"%.4f\",\"swap\":\"%.4f\",\"net_pnl\":\"%.4f\","
+         "\"duration_ms\":%I64d,\"execution_count\":%d,\"execution_ids_json\":\"[%s]\",\"exits_json\":\"[]\"}]",
+         EscapeJson(tradeKey), UserIdField(), EscapeJson(InpAccountId), EscapeJson(symbol),
+         direction, status, openedIso, closedIso,
+         entryQty, openQty, avgEntry, avgExit,
+         totalGross, totalFee, totalSwap, netPnl,
+         durationMs, dealCount, execIdsList
       );
-      SupabasePost("/rest/v1/trades", tradeJson);
    }
    else
    {
-      // Gather full position lifecycle from history
-      if(!HistorySelectByPosition(positionId))
-         return;
-
-      double entryQty = 0, exitQty = 0, entryNotional = 0, exitNotional = 0;
-      double totalGross = 0, totalFee = 0, totalSwap = 0;
-      long   openedSec = 0, closedSec = dealTimeSec;
-      long   openedMs  = 0, closedMs  = dealTimeMs;
-      bool   isLong = true;
-      int    dealCount = 0;
-      string execIdsList = "";
-
-      int posDeals = HistoryDealsTotal();
-      for(int i = 0; i < posDeals; i++)
-      {
-         ulong t = HistoryDealGetTicket(i);
-         if(t == 0) continue;
-         long dt = HistoryDealGetInteger(t, DEAL_TYPE);
-         if(dt != DEAL_TYPE_BUY && dt != DEAL_TYPE_SELL) continue;
-         long en = HistoryDealGetInteger(t, DEAL_ENTRY);
-         double v = HistoryDealGetDouble(t, DEAL_VOLUME);
-         double p = HistoryDealGetDouble(t, DEAL_PRICE);
-         double c = MathAbs(HistoryDealGetDouble(t, DEAL_COMMISSION));
-         double sw = HistoryDealGetDouble(t, DEAL_SWAP);
-         double pr = HistoryDealGetDouble(t, DEAL_PROFIT);
-         long ts = HistoryDealGetInteger(t, DEAL_TIME);
-         long tms = HistoryDealGetInteger(t, DEAL_TIME_MSC);
-
-         totalGross += pr;
-         totalFee   += c;
-         totalSwap  += sw;
-
-         if(en == DEAL_ENTRY_IN)
-         {
-            if(openedSec == 0 || ts < openedSec) { openedSec = ts; openedMs = tms; isLong = (dt == DEAL_TYPE_BUY); }
-            entryQty += v;
-            entryNotional += v * p;
-         }
-         else if(en == DEAL_ENTRY_OUT || en == DEAL_ENTRY_INOUT)
-         {
-            if(ts >= closedSec) { closedSec = ts; closedMs = tms; }
-            exitQty += v;
-            exitNotional += v * p;
-         }
-
-         if(dealCount > 0) execIdsList += ",";
-         execIdsList += StringFormat("\\\"mt5-%I64u\\\"", t);
-         dealCount++;
-      }
-
-      if(openedSec == 0) openedSec = dealTimeSec;
-      if(openedMs == 0)  openedMs  = dealTimeMs;
-
-      double avgEntry = (entryQty > 0) ? (entryNotional / entryQty) : price;
-      double avgExit  = (exitQty > 0) ? (exitNotional / exitQty) : price;
-      double openQty  = MathMax(0.0, entryQty - exitQty);
-      double netPnl   = totalGross - totalFee + totalSwap;
-      long durationMs = (closedMs >= openedMs) ? (closedMs - openedMs) : 0;
-
-      string status = "open";
-      if(openQty <= 0.0000001)
-      {
-         if(MathAbs(netPnl) <= 0.000001) status = "breakeven";
-         else status = (netPnl > 0) ? "win" : "loss";
-      }
-
-      string direction = isLong ? "long" : "short";
-      string openedIso = FormatIsoUtc((datetime)openedSec);
-      string closedIso = (openQty <= 0.0000001) ? FormatIsoUtc((datetime)closedSec) : "";
-
-      string tradeJson;
-      if(StringLen(closedIso) > 0)
-      {
-         tradeJson = StringFormat(
-            "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\","
-            "\"direction\":\"%s\",\"status\":\"%s\",\"opened_at\":\"%s\",\"closed_at\":\"%s\","
-            "\"quantity\":\"%.8f\",\"open_quantity\":\"%.8f\",\"avg_entry\":\"%.8f\",\"avg_exit\":\"%.8f\","
-            "\"gross_pnl\":\"%.4f\",\"fees\":\"%.4f\",\"swap\":\"%.4f\",\"net_pnl\":\"%.4f\","
-            "\"duration_ms\":%I64d,\"execution_count\":%d,\"execution_ids_json\":\"[%s]\",\"exits_json\":\"[]\"}]",
-            EscapeJson(tradeKey), UserIdField(), EscapeJson(InpAccountId), EscapeJson(symbol),
-            direction, status, openedIso, closedIso,
-            entryQty, openQty, avgEntry, avgExit,
-            totalGross, totalFee, totalSwap, netPnl,
-            durationMs, dealCount, execIdsList
-         );
-      }
-      else
-      {
-         tradeJson = StringFormat(
-            "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\","
-            "\"direction\":\"%s\",\"status\":\"%s\",\"opened_at\":\"%s\","
-            "\"quantity\":\"%.8f\",\"open_quantity\":\"%.8f\",\"avg_entry\":\"%.8f\",\"avg_exit\":\"%.8f\","
-            "\"gross_pnl\":\"%.4f\",\"fees\":\"%.4f\",\"swap\":\"%.4f\",\"net_pnl\":\"%.4f\","
-            "\"duration_ms\":%I64d,\"execution_count\":%d,\"execution_ids_json\":\"[%s]\",\"exits_json\":\"[]\"}]",
-            EscapeJson(tradeKey), UserIdField(), EscapeJson(InpAccountId), EscapeJson(symbol),
-            direction, status, openedIso,
-            entryQty, openQty, avgEntry, avgExit,
-            totalGross, totalFee, totalSwap, netPnl,
-            durationMs, dealCount, execIdsList
-         );
-      }
-      SupabasePost("/rest/v1/trades", tradeJson);
+      tradeJson = StringFormat(
+         "[{\"key\":\"%s\",%s\"account_id\":\"%s\",\"symbol\":\"%s\","
+         "\"direction\":\"%s\",\"status\":\"open\",\"opened_at\":\"%s\","
+         "\"quantity\":\"%.8f\",\"open_quantity\":\"%.8f\",\"avg_entry\":\"%.8f\","
+         "\"gross_pnl\":\"%.4f\",\"fees\":\"%.4f\",\"swap\":\"%.4f\",\"net_pnl\":\"%.4f\","
+         "\"execution_count\":%d,\"execution_ids_json\":\"[%s]\",\"exits_json\":\"[]\"}]",
+         EscapeJson(tradeKey), UserIdField(), EscapeJson(InpAccountId), EscapeJson(symbol),
+         direction, openedIso,
+         entryQty, openQty, avgEntry,
+         totalGross, totalFee, totalSwap, netPnl,
+         dealCount, execIdsList
+      );
    }
+   SupabasePost("/rest/v1/trades", tradeJson);
 
    PrintFormat("[TradeJournal] Synced deal %I64u (%s %s %.2f @ %.5f)", dealTicket, symbol, side, volume, price);
 }
