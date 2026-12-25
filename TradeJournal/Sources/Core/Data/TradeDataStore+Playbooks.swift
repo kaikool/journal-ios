@@ -180,24 +180,25 @@ extension TradeDataStore {
         for i in 0..<playbooks.count {
             playbooks[i].isDefault = (playbooks[i].id == id)
         }
+        var modifiedTrades: [Trade] = []
         if let targetId = id {
-            var modified = false
             for i in 0..<trades.count {
                 if trades[i].playbookId == nil || trades[i].playbookId?.isEmpty == true {
                     trades[i].playbookId = targetId
-                    modified = true
+                    modifiedTrades.append(trades[i])
                 }
             }
-            if modified {
+            if !modifiedTrades.isEmpty {
                 invalidatePerformanceCaches()
             }
         }
         saveToDisk(immediate: true)
+        let tradesToUpload = modifiedTrades
         Task {
             do {
                 try await SupabaseService.shared.upsertPlaybooks(playbooks)
-                if SupabaseService.shared.isConfigured {
-                    try await SupabaseService.shared.upsertTrades(trades)
+                if SupabaseService.shared.isConfigured && !tradesToUpload.isEmpty {
+                    try await SupabaseService.shared.upsertTrades(tradesToUpload)
                 }
             } catch {
                 AppLogger.warning("Supabase setDefaultPlaybook notice: \(error.localizedDescription)")

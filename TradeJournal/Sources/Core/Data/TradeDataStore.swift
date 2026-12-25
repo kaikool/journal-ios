@@ -96,27 +96,6 @@ public final class TradeDataStore: ObservableObject {
         activePropAccountIdsCache = nil
         inactivePropAccountIdsCache = nil
         cacheVersion &+= 1
-        
-        // Synchronize domain stores
-        tradesStore.trades = trades
-        tradesStore.executions = executions
-        tradesStore.missedTrades = missedTrades
-        tradesStore.attachments = attachments
-        accountsStore.accounts = accounts
-        accountsStore.selectedAccountId = selectedAccountId
-        accountsStore.selectedTimeRange = selectedTimeRange
-        propFirmStore.propAccounts = propAccounts
-        propFirmStore.propEntries = propEntries
-        propFirmStore.propReceipts = propReceipts
-        propFirmStore.propAudits = propAudits
-        notebookStore.folders = folders
-        notebookStore.notebookNotes = notebookNotes
-        notebookStore.journalDays = journalDays
-        notebookStore.calendarNotes = calendarNotes
-        playbooksStore.playbooks = playbooks
-        playbooksStore.playbookAssessments = playbookAssessments
-        playbooksStore.progressRules = progressRules
-        playbooksStore.progressChecks = progressChecks
     }
     
     internal var persistenceUrl: URL {

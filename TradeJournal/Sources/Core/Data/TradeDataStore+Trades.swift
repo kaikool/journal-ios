@@ -131,7 +131,6 @@ extension TradeDataStore {
             self.trades = cleaned
             invalidatePerformanceCaches()
         }
-        healAndSanitizeAllTrades()
     }
 
     /// Universal invariant auto-healing: Scans all trades in memory.
@@ -144,6 +143,10 @@ extension TradeDataStore {
         var healedTradesToSync: [Trade] = []
 
         for i in 0..<trades.count {
+            // Never overwrite authoritative MT5 EA-synced P&L or status with contract estimates
+            if trades[i].key.hasPrefix("mt5_") {
+                continue
+            }
             if trades[i].status.isClosed {
                 if trades[i].netPnl == 0, let exitP = trades[i].avgExit, exitP > 0, trades[i].avgEntry > 0 {
                     let calcPnl = AssetContractEngine.calculateGrossPnl(

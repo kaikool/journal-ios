@@ -149,9 +149,12 @@ extension TradeDataStore {
             if selectedAccountId == "default-acc" || selectedAccountId == "all" || !accounts.contains(where: { $0.id == selectedAccountId || TradeDataStore.isSameAccountId($0.id, selectedAccountId) }) {
                 selectedAccountId = mostRecentActiveAccount?.id ?? visibleAccounts.first?.id ?? accounts.first?.id ?? "default-acc"
             }
-            if !trades.isEmpty {
+            // Only upload local non-MT5 trades missing on Supabase so stale client copies never overwrite MT5 EA data
+            let remoteKeys = Set(remoteTrades.map(\.key))
+            let tradesToUpload = trades.filter { !$0.key.hasPrefix("mt5_") && !remoteKeys.contains($0.key) }
+            if !tradesToUpload.isEmpty {
                 do {
-                    try await SupabaseService.shared.upsertTrades(trades)
+                    try await SupabaseService.shared.upsertTrades(tradesToUpload)
                 } catch {
                     if Self.isCancellation(error) { return false }
                     AppLogger.error("Supabase trades upsert warning: \(error.localizedDescription)")
@@ -189,9 +192,12 @@ extension TradeDataStore {
                     self.executions = TradeDeduplicator.deduplicate(localExecutions)
                 }
             }
-            if !executions.isEmpty {
+            // Only upload local non-MT5 executions missing on Supabase
+            let remoteExecIds = Set(remoteExecutions.map(\.id))
+            let execsToUpload = executions.filter { !$0.id.hasPrefix("mt5-") && !remoteExecIds.contains($0.id) }
+            if !execsToUpload.isEmpty {
                 do {
-                    try await SupabaseService.shared.upsertExecutions(executions)
+                    try await SupabaseService.shared.upsertExecutions(execsToUpload)
                 } catch {
                     if Self.isCancellation(error) { return false }
                     AppLogger.error("Supabase executions upsert warning: \(error.localizedDescription)")
