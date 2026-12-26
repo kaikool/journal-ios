@@ -5,6 +5,7 @@ public struct RootTabView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Namespace private var dockNamespace
 
     /// The five tabs on the dock. Each has one symbol: it is filled in place when selected, never swapped for a different glyph.
@@ -110,7 +111,7 @@ public struct RootTabView: View {
         .dynamicTypeSize(...DynamicTypeSize.large)
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: Capsule())
+        .background(dockGlass)
         .overlay(
             // A light edge along the top gives the capsule its glass depth.
             Capsule()
@@ -130,6 +131,25 @@ public struct RootTabView: View {
         .frame(maxWidth: .infinity)
     }
     
+    /// Glass with a soft sheen along the top: the page glides under the dock and shows through the blur.
+    /// Reduce Transparency gets the solid card colour.
+    private var dockGlass: some View {
+        ZStack {
+            if reduceTransparency {
+                AppColors.cardBackground
+            } else {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                LinearGradient(
+                    colors: [Color.white.opacity(isDark ? 0.07 : 0.16), Color.white.opacity(0)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
+        .clipShape(Capsule())
+    }
+
     private func dockContent(showsSelectedTitle: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(dockTabs, id: \.tab) { item in

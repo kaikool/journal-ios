@@ -14,7 +14,8 @@ public struct NavigationDrawerView: View {
     @ObservedObject private var dataStore = TradeDataStore.shared
     @ObservedObject private var syncManager = SyncManager.shared
     @ObservedObject private var realtime = SupabaseRealtimeService.shared
-    
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     public init() {}
     
     private struct DrawerSection {
@@ -122,8 +123,9 @@ public struct NavigationDrawerView: View {
             footerBar
         }
         .frame(width: 300)
+        // Real glass: the blurred, dimmed page shows through the panel. Reduce Transparency gets a solid one.
         .background(.ultraThinMaterial)
-        .background(AppColors.cardBackground.opacity(0.72).ignoresSafeArea())
+        .background(AppColors.cardBackground.opacity(reduceTransparency ? 1 : 0.42).ignoresSafeArea())
         .clipShape(
             UnevenRoundedRectangle(
                 topLeadingRadius: 0,

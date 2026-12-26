@@ -9,7 +9,8 @@ public struct ShellHeaderView: View {
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
     @ObservedObject private var realtime = SupabaseRealtimeService.shared
-    
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     @State private var showPreTradeAnalysis: Bool = false
     @State private var showAiReflection: Bool = false
     @State private var showNotificationCenter: Bool = false
@@ -82,10 +83,7 @@ public struct ShellHeaderView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .background(
-            AppColors.background
-                .ignoresSafeArea(edges: .top)
-        )
+        .background(headerGlass)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(AppColors.border.opacity(0.55))
@@ -105,6 +103,22 @@ public struct ShellHeaderView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+    }
+    
+    // MARK: - Glass
+    /// The page scrolls under the header and shows through the blur. Reduce Transparency, or a device
+    /// where blur is switched off, gets the solid page colour instead.
+    private var headerGlass: some View {
+        Group {
+            if reduceTransparency {
+                AppColors.background
+            } else {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .overlay(AppColors.background.opacity(0.22))
+            }
+        }
+        .ignoresSafeArea(edges: .top)
     }
     
     // MARK: - Title Row
