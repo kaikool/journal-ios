@@ -3,25 +3,31 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Navigation drawer matching Apple iOS Design Guidelines & Web Shell Parity:
-/// - Crisp brand vector mark with proper safe area clearance from the top notch
-/// - Refined Hero Account Switcher & Balance card with concise account naming
-/// - Comfortable, standard Apple HIG typography (14pt text, 16pt SF Symbols, 42pt touch rows)
-/// - Proportioned vertical spacing without cramped clustering
-/// - Native Apple glass control dock at bottom: Cloud sync, Theme switcher, and Privacy mode
+/// Side panel for every page that is not on the bottom dock.
+/// - Glass panel in the same material as the dock, rounded on its trailing edge
+/// - Brand mark with the live status and the last sync time, then the account switcher
+/// - Three groups (Journal, Trading, Workspace); the five dock tabs are not repeated here
+/// - Rows of at least 46pt with the symbol in a tinted tile
+/// - Footer: Sync now, privacy mode and theme as three compact controls
 public struct NavigationDrawerView: View {
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
+    @ObservedObject private var syncManager = SyncManager.shared
+    @ObservedObject private var realtime = SupabaseRealtimeService.shared
     
     public init() {}
     
-    private var mainNavTabs: [AppTab] {
-        AppTab.allCases.filter { !$0.isSetupSection }
+    private struct DrawerSection {
+        let title: String
+        let tabs: [AppTab]
     }
-    
-    private var setupNavTabs: [AppTab] {
-        AppTab.allCases.filter { $0.isSetupSection }
-    }
+
+    /// The dock already carries Dashboard, Calendar, Journal, Trades and Analytics.
+    private let sections: [DrawerSection] = [
+        DrawerSection(title: "Journal", tabs: [.notebook, .progress]),
+        DrawerSection(title: "Trading", tabs: [.propFirms, .playbooks, .missed, .importTrades]),
+        DrawerSection(title: "Workspace", tabs: [.accounts, .settings])
+    ]
     
     private var shortAccountDisplayName: String {
         let raw = currentAccountDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,86 +85,51 @@ public struct NavigationDrawerView: View {
     
     private var currentAccountBalanceFormatted: String {
         guard let acc = dataStore.selectedAccount ?? dataStore.visibleAccounts.first else {
-            return "$0.00"
+            return Formatters.formatCurrency(0, currency: AppEnvironment.shared.currentCurrency)
         }
         let curr = acc.currency.isEmpty ? "USD" : acc.currency
-        return Formatters.formatCurrency(acc.initialBalance, currency: curr)
+        return Formatters.formatCurrency(acc.initialBalance, currency: curr, isPrivate: env.isPrivacyModeEnabled)
     }
     
     public var body: some View {
-        GeometryReader { proxy in
-            let totalHeight = proxy.size.height
-            let isCompact = totalHeight < 740
-            let rowHeight: CGFloat = isCompact ? 32 : (totalHeight < 840 ? 35 : 37)
-            let iconSize: CGFloat = isCompact ? 14 : 15
-            let fontSize: CGFloat = isCompact ? 12.5 : 13.5
-            let itemSpacing: CGFloat = isCompact ? 1 : 2
+        VStack(alignment: .leading, spacing: 0) {
+            headerView
             
-            VStack(alignment: .leading, spacing: 0) {
-                // Apple-Standard Sidebar Header (with top notch safe clearance)
-                headerView(isCompact: isCompact)
-                
-                // Dedicated Hero Account Switcher & Balance Card
-                accountHeroCard(isCompact: isCompact)
-                
-                // Dynamic spacer above Trading
-                Spacer(minLength: 4)
-                
-                // Section 1: TRADING
-                VStack(alignment: .leading, spacing: itemSpacing) {
-                    sectionHeader(title: "TRADING", isCompact: isCompact)
-                    
-                    ForEach(mainNavTabs) { tab in
-                        navRow(for: tab, height: rowHeight, iconSize: iconSize, fontSize: fontSize)
+            accountCard
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+            
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(sections, id: \.title) { section in
+                        Text(section.title)
+                            .font(AppTypography.cardHeaderUppercase)
+                            .tracking(1.0)
+                            .foregroundColor(AppColors.mutedText)
+                            .padding(.horizontal, 10)
+                            .padding(.top, 14)
+                            .padding(.bottom, 4)
+                        
+                        ForEach(section.tabs) { tab in
+                            navRow(for: tab)
+                        }
                     }
                 }
                 .padding(.horizontal, 10)
-                
-                // Dynamic spacer between Trading & Workspace
-                Spacer(minLength: 4)
-                
-                Divider()
-                    .background(AppColors.border.opacity(0.3))
-                    .padding(.horizontal, 12)
-                
-                Spacer(minLength: 4)
-                
-                // Section 2: WORKSPACE
-                VStack(alignment: .leading, spacing: itemSpacing) {
-                    sectionHeader(title: "WORKSPACE", isCompact: isCompact)
-                    
-                    ForEach(setupNavTabs) { tab in
-                        navRow(for: tab, height: rowHeight, iconSize: iconSize, fontSize: fontSize)
-                    }
-                }
-                .padding(.horizontal, 10)
-                
-                // Dynamic spacer between Workspace & Cloudbroker Sync
-                Spacer(minLength: 4)
-                
-                Divider()
-                    .background(AppColors.border.opacity(0.3))
-                    .padding(.horizontal, 12)
-                
-                Spacer(minLength: 4)
-                
-                // Section 3: CLOUD & BROKER SYNC & SYSTEM CONTROLS
-                footerControlDock(isCompact: isCompact)
-                    .padding(.bottom, max(AppSafeArea.bottomInset, isCompact ? 8 : 14))
+                .padding(.bottom, 8)
             }
-            .frame(width: 300, height: totalHeight)
+            
+            footerBar
         }
         .frame(width: 300)
-        .background(
-            AppColors.cardBackground
-                .opacity(0.96)
-        )
+        .background(.ultraThinMaterial)
+        .background(AppColors.cardBackground.opacity(0.72).ignoresSafeArea())
         .clipShape(
             UnevenRoundedRectangle(
                 topLeadingRadius: 0,
                 bottomLeadingRadius: 0,
-                bottomTrailingRadius: 24,
-                topTrailingRadius: 24,
+                bottomTrailingRadius: 28,
+                topTrailingRadius: 28,
                 style: .continuous
             )
         )
@@ -166,75 +137,84 @@ public struct NavigationDrawerView: View {
             UnevenRoundedRectangle(
                 topLeadingRadius: 0,
                 bottomLeadingRadius: 0,
-                bottomTrailingRadius: 24,
-                topTrailingRadius: 24,
+                bottomTrailingRadius: 28,
+                topTrailingRadius: 28,
                 style: .continuous
             )
-            .stroke(AppColors.border.opacity(0.4), lineWidth: 0.8)
+            .stroke(AppColors.border.opacity(0.5), lineWidth: 0.8)
         )
     }
     
-    // MARK: - Header View (Preserving Notch & Dynamic Island Clearance)
+    // MARK: - Header: brand mark, live status, close
     
-    @ViewBuilder
-    private func headerView(isCompact: Bool = false) -> some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                LogoMarkView(size: isCompact ? 24 : 28)
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Trade Journal")
-                        .font(AppTypography.pageHeroTitle)
-                        .foregroundColor(AppColors.primaryText)
-                    
-                    if dataStore.isSyncing {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(AppTypography.captionMicro)
-                                .foregroundColor(AppColors.brand)
-                                .rotationEffect(dataStore.isSyncing ? .degrees(360) : .zero)
-                                .animation(Animation.linear(duration: 1).repeatForever(autoreverses: false), value: dataStore.isSyncing)
-                            Text("Syncing...")
-                                .font(AppTypography.captionMicro)
-                                .foregroundColor(AppColors.brand)
-                        }
-                    }
-                }
-                
-                Spacer()
-                
-                // Native Apple Circular Close Button
-                Button {
-                    triggerHaptic()
-                    withAnimation(AppAnimations.springStandard) {
-                        env.isDrawerOpen = false
-                    }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(AppTypography.actionButtonCompact)
-                        .foregroundColor(AppColors.secondaryText)
-                        .frame(width: isCompact ? 26 : 28, height: isCompact ? 26 : 28)
-                        .background(AppColors.secondaryBackground.opacity(0.8))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(ApplePressableButtonStyle())
-                .accessibilityLabel("Close navigation drawer")
-            }
-            .padding(.horizontal, 16)
-            #if canImport(UIKit)
-            .padding(.top, max(AppSafeArea.topInset + (isCompact ? 2 : 4), isCompact ? 36 : 48))
-            #else
-            .padding(.top, isCompact ? 36 : 48)
-            #endif
-            .padding(.bottom, isCompact ? 6 : 8)
-            
-            Divider().background(AppColors.border.opacity(0.35))
+    private var realtimeLabel: String {
+        switch realtime.state {
+        case .connected: return "Live"
+        case .connecting, .reconnecting: return "Linking"
+        case .disconnected: return "Offline"
         }
     }
     
-    // MARK: - Account Switcher & Balance Hero Card
-    @ViewBuilder
-    private func accountHeroCard(isCompact: Bool = false) -> some View {
+    private var realtimeColor: Color {
+        switch realtime.state {
+        case .connected: return AppColors.profit
+        case .connecting, .reconnecting: return AppColors.brand
+        case .disconnected: return AppColors.secondaryText
+        }
+    }
+    
+    private var headerView: some View {
+        HStack(spacing: 10) {
+            LogoMarkView(size: 30)
+            
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Trade Journal")
+                    .font(AppTypography.pageHeroTitle)
+                    .foregroundColor(AppColors.primaryText)
+                
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(realtimeColor)
+                        .frame(width: 6, height: 6)
+                    Text("\(realtimeLabel) · \(syncManager.formattedLastSyncTime)")
+                        .font(AppTypography.captionMicro)
+                        .foregroundColor(AppColors.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+            
+            Spacer()
+            
+            Button {
+                triggerHaptic()
+                withAnimation(AppAnimations.springStandard) {
+                    env.isDrawerOpen = false
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(AppTypography.actionButtonCompact)
+                    .foregroundColor(AppColors.secondaryText)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(AppColors.secondaryBackground.opacity(0.85)))
+                    .overlay(Circle().stroke(AppColors.border.opacity(0.55), lineWidth: 0.6))
+                    .padding(6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ApplePressableButtonStyle())
+            .accessibilityLabel("Close navigation drawer")
+        }
+        .padding(.horizontal, 16)
+        #if canImport(UIKit)
+        .padding(.top, max(AppSafeArea.topInset + 4, 48))
+        #else
+        .padding(.top, 48)
+        #endif
+        .padding(.bottom, 12)
+    }
+    
+    // MARK: - Account Switcher & Balance
+    
+    private var accountCard: some View {
         Menu {
             if dataStore.visibleAccounts.count > 1 {
                 Section("Switch Account") {
@@ -266,15 +246,10 @@ public struct NavigationDrawerView: View {
                 }
             }
         } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(AppColors.profit.opacity(0.18))
-                        .frame(width: isCompact ? 16 : 18, height: isCompact ? 16 : 18)
-                    Circle()
-                        .fill(AppColors.profit)
-                        .frame(width: isCompact ? 6 : 7, height: isCompact ? 6 : 7)
-                }
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(AppColors.profit)
+                    .frame(width: 8, height: 8)
                 
                 Text(shortAccountDisplayName)
                     .font(AppTypography.rowTitle)
@@ -290,108 +265,80 @@ public struct NavigationDrawerView: View {
                 
                 Image(systemName: "chevron.up.chevron.down")
                     .font(AppTypography.captionMicro)
-                    .foregroundColor(AppColors.secondaryText.opacity(0.8))
+                    .foregroundColor(AppColors.secondaryText)
             }
             .padding(.horizontal, 12)
-            .frame(height: isCompact ? 38 : 42)
+            .frame(minHeight: 46)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(AppColors.secondaryBackground.opacity(0.75))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .stroke(AppColors.border.opacity(0.45), lineWidth: 0.8)
             )
+            .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
-        .padding(.horizontal, 10)
-        .padding(.top, isCompact ? 6 : 8)
-        .padding(.bottom, isCompact ? 4 : 6)
+        .accessibilityLabel("Account \(shortAccountDisplayName), balance \(currentAccountBalanceFormatted)")
+        .accessibilityHint("Opens the account switcher")
     }
     
-    // MARK: - Section Header
+    // MARK: - Navigation Row
     
-    @ViewBuilder
-    private func sectionHeader(title: String, isCompact: Bool = false) -> some View {
-        Text(title)
-            .font(AppTypography.cardHeaderUppercase)
-            .tracking(1.0)
-            .foregroundColor(AppColors.mutedText)
-            .padding(.horizontal, 10)
-            .padding(.top, isCompact ? 1 : 2)
-            .padding(.bottom, 1)
-    }
-    
-    // MARK: - Navigation Row (Flexible height, icon and typography)
-    
-    @ViewBuilder
-    private func navRow(for tab: AppTab, height: CGFloat = 36, iconSize: CGFloat = 15, fontSize: CGFloat = 13.5) -> some View {
+    private func navRow(for tab: AppTab) -> some View {
         let isActive = env.selectedTab == tab
         
-        Button {
+        return Button {
             triggerHaptic()
-            if env.selectedTab == tab {
-                withAnimation(AppAnimations.springStandard) {
-                    env.isDrawerOpen = false
-                }
-                return
-            }
-            
-            // Instantly update tab route (underlying view swaps immediately without layout jank)
+            // The route changes at once; the panel slides away over it.
             env.selectedTab = tab
-            
-            // Smoothly dismiss drawer at 120fps
             withAnimation(AppAnimations.springStandard) {
                 env.isDrawerOpen = false
             }
         } label: {
             HStack(spacing: 12) {
-                // Clean SF Symbol Icon (no background box, Apple HIG standard)
-                Image(systemName: isActive ? tab.selectedIconName : tab.iconName)
-                    .font(isActive ? AppTypography.rowPrimary : AppTypography.rowTitle)
-                    .foregroundColor(isActive ? AppColors.brand : AppColors.secondaryText)
-                    .frame(width: 22, height: 22, alignment: .center)
+                // The symbol sits in a tinted tile that turns solid brand colour for the open page.
+                Image(systemName: tab.iconName)
+                    .font(AppTypography.iconSmall)
+                    .foregroundColor(isActive ? .white : AppColors.brand)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isActive ? AppColors.brand : AppColors.brand.opacity(0.14))
+                    )
                 
                 Text(tab.rawValue)
                     .font(isActive ? AppTypography.rowPrimary : AppTypography.rowTitle)
-                    .foregroundColor(isActive ? AppColors.primaryText : AppColors.secondaryText)
+                    .foregroundColor(AppColors.primaryText)
+                    .lineLimit(1)
                 
-                Spacer()
+                Spacer(minLength: 4)
                 
-                if tab == .trades {
-                    let openCount = dataStore.filteredTrades.filter { $0.status == .open }.count
-                    if openCount > 0 {
-                        AppBadge("\(openCount)", style: .profit)
-                    }
-                }
-                
-                // Active Indicator
                 if isActive {
                     Image(systemName: "chevron.right")
                         .font(AppTypography.captionMicro)
                         .foregroundColor(AppColors.brand)
+                        .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: height)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 46)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .fill(isActive ? AppColors.brand.opacity(0.12) : Color.clear)
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(isActive ? AppColors.brand.opacity(0.25) : Color.clear, lineWidth: 1)
-            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
     }
     
-    // MARK: - Footer Control Dock
+    // MARK: - Footer: Sync now, Privacy, Theme
     
-    @ViewBuilder
-    private func footerControlDock(isCompact: Bool = false) -> some View {
-        VStack(spacing: isCompact ? 6 : 8) {
-            // Global Quick Sync Row
+    private var footerBar: some View {
+        HStack(spacing: 8) {
             Button {
                 triggerHaptic()
                 Task {
@@ -406,83 +353,70 @@ public struct NavigationDrawerView: View {
                         .animation(dataStore.isSyncing ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: dataStore.isSyncing)
                     
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Supabase Live Sync")
+                        Text(dataStore.isSyncing ? "Syncing..." : "Sync now")
                             .font(AppTypography.rowTitle)
                             .foregroundColor(AppColors.primaryText)
-                        
-                        Text(dataStore.isSyncing ? "Syncing..." : SyncManager.shared.formattedLastSyncTime)
+                        Text(syncManager.formattedLastSyncTime)
                             .font(AppTypography.captionMicro)
                             .foregroundColor(AppColors.secondaryText)
+                            .lineLimit(1)
                     }
                     
-                    Spacer()
+                    Spacer(minLength: 4)
                 }
                 .padding(.horizontal, 12)
-                .frame(height: isCompact ? 38 : 42)
-                .background(AppColors.secondaryBackground.opacity(0.6))
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(AppColors.border.opacity(0.4), lineWidth: 0.5)
+                .frame(minHeight: 46)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(AppColors.secondaryBackground.opacity(0.75))
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(AppColors.border.opacity(0.45), lineWidth: 0.6)
+                )
+                .contentShape(Rectangle())
             }
             .buttonStyle(ApplePressableButtonStyle())
             .disabled(dataStore.isSyncing)
+            .accessibilityLabel("Sync now")
+            .accessibilityValue(syncManager.formattedLastSyncTime)
             
-            // Inline Side-by-Side Controls (Theme + Privacy)
-            HStack(spacing: 8) {
-                // Theme Switcher (System / Dark / Light)
-                Button {
-                    triggerHaptic()
-                    env.toggleTheme()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: themeIcon)
-                            .font(AppTypography.actionButtonCompact)
-                            .foregroundColor(themeIconColor)
-                        
-                        Text(env.appTheme.rawValue)
-                            .font(AppTypography.actionButtonCompact)
-                            .foregroundColor(AppColors.primaryText)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: isCompact ? 34 : 36)
-                    .background(AppColors.secondaryBackground.opacity(0.6))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(AppColors.border.opacity(0.4), lineWidth: 0.5)
-                    )
-                }
-                .buttonStyle(ApplePressableButtonStyle())
-                
-                // Privacy Mode Toggle
-                Button {
-                    triggerHaptic()
-                    env.togglePrivacyMode()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: env.isPrivacyModeEnabled ? "eye.slash.fill" : "eye.fill")
-                            .font(AppTypography.actionButtonCompact)
-                            .foregroundColor(env.isPrivacyModeEnabled ? AppColors.brand : AppColors.secondaryText)
-                        
-                        Text(env.isPrivacyModeEnabled ? "Hidden" : "Public")
-                            .font(AppTypography.actionButtonCompact)
-                            .foregroundColor(env.isPrivacyModeEnabled ? AppColors.brand : AppColors.primaryText)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: isCompact ? 34 : 36)
-                    .background(AppColors.secondaryBackground.opacity(0.6))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(env.isPrivacyModeEnabled ? AppColors.brand.opacity(0.4) : AppColors.border.opacity(0.4), lineWidth: 0.5)
-                    )
-                }
-                .buttonStyle(ApplePressableButtonStyle())
+            footerIconButton(
+                icon: env.isPrivacyModeEnabled ? "eye.slash.fill" : "eye.fill",
+                isOn: env.isPrivacyModeEnabled,
+                label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off"
+            ) {
+                env.togglePrivacyMode()
+            }
+            
+            footerIconButton(
+                icon: themeIcon,
+                isOn: env.appTheme != .system,
+                label: "Theme: \(env.appTheme.rawValue)"
+            ) {
+                env.toggleTheme()
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, max(AppSafeArea.bottomInset, 14))
+    }
+    
+    private func footerIconButton(icon: String, isOn: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button {
+            triggerHaptic()
+            action()
+        } label: {
+            Image(systemName: icon)
+                .font(AppTypography.actionButton)
+                .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
+                .frame(width: 46, height: 46)
+                .background(Circle().fill(AppColors.secondaryBackground.opacity(0.75)))
+                .overlay(Circle().stroke(isOn ? AppColors.brand.opacity(0.4) : AppColors.border.opacity(0.45), lineWidth: 0.6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ApplePressableButtonStyle())
+        .accessibilityLabel(label)
     }
     
     private var themeIcon: String {
@@ -490,14 +424,6 @@ public struct NavigationDrawerView: View {
         case .system: return "circle.lefthalf.filled"
         case .dark: return "moon.fill"
         case .light: return "sun.max.fill"
-        }
-    }
-    
-    private var themeIconColor: Color {
-        switch env.appTheme {
-        case .system: return AppColors.brand
-        case .dark: return .indigo
-        case .light: return .orange
         }
     }
     
