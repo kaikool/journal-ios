@@ -33,7 +33,10 @@ public struct RootTabView: View {
             // Main Application Content Canvas with Layered Parallax Scale
             ZStack(alignment: .bottom) {
                 // Layer 1: Edge-to-edge Content Canvas with translucent scroll-through header
-                ZStack {
+                VStack(spacing: 0) {
+                    // Page-level tabs are part of the page body, below the header.
+                    ShellSubBarView()
+                    ZStack {
                     switch env.selectedTab {
                     case .dashboard:
                         DashboardView()
@@ -62,6 +65,7 @@ public struct RootTabView: View {
                     case .settings:
                         SettingsView()
                     }
+                }
                 }
                 // iPad: the content stays a readable centred column instead of a phone layout stretched edge to edge.
                 .frame(maxWidth: horizontalSizeClass == .regular ? 760 : .infinity)
