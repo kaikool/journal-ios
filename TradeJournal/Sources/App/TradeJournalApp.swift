@@ -5,7 +5,6 @@ public struct RootTabView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Namespace private var dockNamespace
 
     /// The five tabs on the dock. Each has one symbol: it is filled in place when selected, never swapped for a different glyph.
@@ -111,45 +110,15 @@ public struct RootTabView: View {
         .dynamicTypeSize(...DynamicTypeSize.large)
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
-        .background(dockGlass)
-        .overlay(
-            // A light edge along the top gives the capsule its glass depth.
-            Capsule()
-                .stroke(
-                    LinearGradient(
-                        colors: [Color.white.opacity(isDark ? 0.14 : 0.55), Color.white.opacity(0.04)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.8
-                )
-        )
-        .shadow(color: Color.black.opacity(isDark ? 0.45 : 0.10), radius: isDark ? 14 : 10, x: 0, y: isDark ? 6 : 4)
+        // Native Liquid Glass: the page glides under the dock and is refracted by it.
+        .glassEffect(.regular, in: .capsule)
+        .shadow(color: Color.black.opacity(isDark ? 0.35 : 0.10), radius: isDark ? 12 : 8, x: 0, y: isDark ? 5 : 3)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
     }
     
-    /// Glass with a soft sheen along the top: the page glides under the dock and shows through the blur.
-    /// Reduce Transparency gets the solid card colour.
-    private var dockGlass: some View {
-        ZStack {
-            if reduceTransparency {
-                AppColors.cardBackground
-            } else {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                LinearGradient(
-                    colors: [Color.white.opacity(isDark ? 0.07 : 0.16), Color.white.opacity(0)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-        }
-        .clipShape(Capsule())
-    }
-
     private func dockContent(showsSelectedTitle: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(dockTabs, id: \.tab) { item in
@@ -203,7 +172,7 @@ public struct RootTabView: View {
             .background {
                 if isSelected {
                     Capsule()
-                        .fill(AppColors.brand.opacity(isDark ? 0.26 : 0.14))
+                        .fill(AppColors.brand.opacity(isDark ? 0.32 : 0.18))
                         .matchedGeometryEffect(id: "dockSelection", in: dockNamespace)
                 }
             }

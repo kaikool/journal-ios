@@ -43,25 +43,20 @@ jobs:
         run: |
           echo "==> Available Xcode versions:"
           ls -d /Applications/Xcode* || true
-          if [ -d "/Applications/Xcode.app" ]; then
-            XCODE_DIR="/Applications/Xcode.app"
-          elif [ -d "/Applications/Xcode_16.4.app" ]; then
-            XCODE_DIR="/Applications/Xcode_16.4.app"
-          elif [ -d "/Applications/Xcode_16.1.app" ]; then
-            XCODE_DIR="/Applications/Xcode_16.1.app"
-          elif [ -d "/Applications/Xcode_16.0.app" ]; then
-            XCODE_DIR="/Applications/Xcode_16.0.app"
-          elif [ -d "/Applications/Xcode_16.2.app" ]; then
-            XCODE_DIR="/Applications/Xcode_16.2.app"
-          else
-            XCODE_DIR=$(ls -d /Applications/Xcode* | head -n 1)
-          fi
+          # The app targets iOS 26 (native Liquid Glass): take the newest Xcode on the image.
+          XCODE_DIR=$(python3 scripts/select_xcode.py)
           echo "==> Activating Xcode: $XCODE_DIR"
           sudo xcode-select -s "$XCODE_DIR/Contents/Developer"
           echo "DEVELOPER_DIR=$XCODE_DIR/Contents/Developer" >> $GITHUB_ENV
           export DEVELOPER_DIR="$XCODE_DIR/Contents/Developer"
           sudo xcodebuild -runFirstLaunch || true
           xcodebuild -version
+          # Fail at once, with the list of installed Xcodes, when the image has no iOS 26 SDK.
+          XCODE_MAJOR=$(xcodebuild -version | head -n 1 | awk '{print $2}' | cut -d. -f1)
+          if [ "${XCODE_MAJOR:-0}" -lt 26 ]; then
+            echo "::error::Xcode ${XCODE_MAJOR} was selected, but the iOS 26 SDK (Xcode 26 or newer) is required. Installed: $(ls -d /Applications/Xcode* 2>/dev/null | tr '\n' ' ')"
+            exit 1
+          fi
 
       - name: Install XcodeGen
         run: |
@@ -246,7 +241,7 @@ jobs:
           > Tải trực tiếp file \`.ipa\` bên dưới để cài đặt qua **TrollStore**, **AltStore**, **Scarlet**, hoặc **Sideloadly** (không cần giải nén file zip).
           
           - **File:** \`TradeJournal.ipa\`
-          - **Phiên bản:** Native iOS 17.0+ (SwiftUI, Swift Charts)
+          - **Phiên bản:** Native iOS 26.0+ (SwiftUI, Swift Charts, Liquid Glass)
           - **Build:** $BUILD_NUMBER (${{ github.sha }})
           
           ---

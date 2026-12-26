@@ -14,7 +14,7 @@ public struct NavigationDrawerView: View {
     @ObservedObject private var dataStore = TradeDataStore.shared
     @ObservedObject private var syncManager = SyncManager.shared
     @ObservedObject private var realtime = SupabaseRealtimeService.shared
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
 
     public init() {}
     
@@ -123,9 +123,9 @@ public struct NavigationDrawerView: View {
             footerBar
         }
         .frame(width: 300)
-        // Real glass: the blurred, dimmed page shows through the panel. Reduce Transparency gets a solid one.
+        // The blurred, dimmed page shows through the panel; the tint keeps the rows readable.
         .background(.ultraThinMaterial)
-        .background(AppColors.cardBackground.opacity(reduceTransparency ? 1 : 0.42).ignoresSafeArea())
+        .background(AppColors.cardBackground.opacity(colorScheme == .dark ? 0.30 : 0.38).ignoresSafeArea())
         .clipShape(
             UnevenRoundedRectangle(
                 topLeadingRadius: 0,
@@ -178,7 +178,7 @@ public struct NavigationDrawerView: View {
                     Circle()
                         .fill(realtimeColor)
                         .frame(width: 6, height: 6)
-                    Text(realtimeLabel)
+                    Text("\(realtimeLabel) · \(syncManager.formattedLastSyncTime)")
                         .font(AppTypography.captionMicro)
                         .foregroundColor(AppColors.secondaryText)
                         .lineLimit(1)
@@ -271,17 +271,11 @@ public struct NavigationDrawerView: View {
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 46)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(AppColors.secondaryBackground.opacity(0.75))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(AppColors.border.opacity(0.45), lineWidth: 0.8)
-            )
             .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
+        // The account row is a glass tile, like the panel and the dock around it.
+        .glassEffect(.regular, in: .rect(cornerRadius: 14))
         .accessibilityLabel("Account \(shortAccountDisplayName), balance \(currentAccountBalanceFormatted)")
         .accessibilityHint("Opens the account switcher")
     }
@@ -336,62 +330,48 @@ public struct NavigationDrawerView: View {
     
     // MARK: - Footer: Sync now, Privacy, Theme
     
-    /// A single quiet line under a hairline: the last sync time on the left, three small symbols on the
-    /// right. Each symbol is 16pt and regular weight inside a 44pt hit area; the active state is a change
-    /// to the filled symbol in brand colour, with no captions, boxes or markers.
+    /// One small glass capsule centred at the bottom: sync, privacy (a lock, not an eye) and theme as
+    /// 16pt regular symbols, each in a 44x40 hit area. The active control shows its filled symbol on a
+    /// tinted circle in brand colour. No captions, boxes or markers.
     private var footerBar: some View {
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(AppColors.border.opacity(0.5))
-                .frame(height: 0.5)
-                .padding(.horizontal, 16)
-            
-            HStack(spacing: 0) {
-                Text(syncManager.formattedLastSyncTime)
-                    .font(AppTypography.captionMicro)
-                    .foregroundColor(AppColors.secondaryText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                
-                Spacer(minLength: 8)
-                
-                footerSymbolButton(
-                    symbol: "arrow.triangle.2.circlepath",
-                    isOn: false,
-                    spins: dataStore.isSyncing,
-                    label: "Sync now",
-                    value: syncManager.formattedLastSyncTime
-                ) {
-                    Task {
-                        await dataStore.performGlobalSync()
-                    }
-                }
-                
-                footerSymbolButton(
-                    symbol: env.isPrivacyModeEnabled ? "eye.slash" : "eye",
-                    isOn: env.isPrivacyModeEnabled,
-                    spins: false,
-                    label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off",
-                    value: nil
-                ) {
-                    env.togglePrivacyMode()
-                }
-                
-                footerSymbolButton(
-                    symbol: themeIcon,
-                    isOn: env.appTheme != .system,
-                    spins: false,
-                    label: "Theme: \(env.appTheme.rawValue)",
-                    value: nil
-                ) {
-                    env.toggleTheme()
+        HStack(spacing: 4) {
+            footerSymbolButton(
+                symbol: "arrow.triangle.2.circlepath",
+                isOn: false,
+                spins: dataStore.isSyncing,
+                label: "Sync now",
+                value: syncManager.formattedLastSyncTime
+            ) {
+                Task {
+                    await dataStore.performGlobalSync()
                 }
             }
-            .padding(.horizontal, 20)
-            .frame(minHeight: 44)
+            
+            footerSymbolButton(
+                symbol: env.isPrivacyModeEnabled ? "lock.fill" : "lock.open",
+                isOn: env.isPrivacyModeEnabled,
+                spins: false,
+                label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off",
+                value: nil
+            ) {
+                env.togglePrivacyMode()
+            }
+            
+            footerSymbolButton(
+                symbol: themeIcon,
+                isOn: env.appTheme != .system,
+                spins: false,
+                label: "Theme: \(env.appTheme.rawValue)",
+                value: nil
+            ) {
+                env.toggleTheme()
+            }
         }
-        .padding(.top, 2)
-        .padding(.bottom, max(AppSafeArea.bottomInset, 8))
+        .padding(.horizontal, 6)
+        .glassEffect(.regular, in: .capsule)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 10)
+        .padding(.bottom, max(AppSafeArea.bottomInset, 10))
     }
     
     private func footerSymbolButton(
@@ -413,7 +393,14 @@ public struct NavigationDrawerView: View {
                 .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
                 .rotationEffect(spins ? .degrees(360) : .zero)
                 .animation(spins ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spins)
-                .frame(width: 36, height: 44)
+                .frame(width: 32, height: 32)
+                .background {
+                    if isOn {
+                        Circle()
+                            .fill(AppColors.brand.opacity(colorScheme == .dark ? 0.28 : 0.16))
+                    }
+                }
+                .frame(width: 44, height: 40)
                 .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
