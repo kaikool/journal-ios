@@ -35,10 +35,11 @@ public struct AppRatioBar: View {
     }
 }
 
-/// Status badge matching Apple HIG and Tailwind `badge.tsx`:
-/// - profit: green with translucent background
-/// - loss: red with translucent background
-/// - secondary: dark gray secondary background
+/// Status badge on the same glass as the buttons: a small Liquid Glass capsule tinted with the status
+/// colour, whose label carries that colour.
+/// - profit, loss, brand, warning, custom: glass tinted with that colour
+/// - secondary, neutral: plain glass
+/// - outline: plain glass with secondary text
 public struct AppBadge: View {
     public enum Variant {
         case profit
@@ -88,7 +89,7 @@ public struct AppBadge: View {
     }
     
     public var body: some View {
-        HStack(spacing: 3.5) {
+        let content = HStack(spacing: 3.5) {
             if let icon = icon {
                 Image(systemName: icon)
                     .font(AppTypography.badgeMicro)
@@ -99,13 +100,15 @@ public struct AppBadge: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(backgroundColor)
         .foregroundColor(foregroundColor)
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .stroke(borderColor, lineWidth: isOutline ? 0.8 : 0.5)
-        )
+        
+        return Group {
+            if let tint = tintColor {
+                content.glassEffect(.regular.tint(tint), in: Capsule())
+            } else {
+                content.glassEffect(.regular, in: Capsule())
+            }
+        }
     }
     
     private var isOutline: Bool {
@@ -113,15 +116,14 @@ public struct AppBadge: View {
         return false
     }
     
-    private var backgroundColor: Color {
+    private var tintColor: Color? {
         switch variant {
-        case .profit: return AppColors.profit.opacity(0.14)
-        case .loss: return AppColors.loss.opacity(0.14)
-        case .brand: return AppColors.brand.opacity(0.12)
-        case .warning: return AppColors.warning.opacity(0.12)
-        case .secondary, .neutral: return AppColors.secondaryBackground
-        case .outline: return Color.clear
-        case .custom(let color): return color.opacity(0.12)
+        case .profit: return AppColors.profit
+        case .loss: return AppColors.loss
+        case .brand: return AppColors.brand
+        case .warning: return AppColors.warning
+        case .secondary, .neutral, .outline: return nil
+        case .custom(let color): return color
         }
     }
     
@@ -136,21 +138,9 @@ public struct AppBadge: View {
         case .custom(let color): return color
         }
     }
-    
-    private var borderColor: Color {
-        switch variant {
-        case .outline: return AppColors.border
-        case .brand: return AppColors.brand.opacity(0.3)
-        case .profit: return AppColors.profit.opacity(0.3)
-        case .loss: return AppColors.loss.opacity(0.3)
-        case .warning: return AppColors.warning.opacity(0.3)
-        case .secondary, .neutral: return AppColors.border.opacity(0.4)
-        case .custom(let color): return color.opacity(0.3)
-        }
-    }
 }
 
-/// Standardized Apple HIG Menu Picker Chip with chevron and subtle background.
+/// Standardized menu picker chip: interactive glass with the selection and a chevron.
 public struct AppleMenuChip<Content: View>: View {
     private let title: String
     private let selectionText: String
@@ -196,13 +186,8 @@ public struct AppleMenuChip<Content: View>: View {
             }
             .padding(.horizontal, 10)
             .frame(height: 34)
-            .background(AppColors.secondaryBackground.opacity(0.8))
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(AppColors.border.opacity(0.6), lineWidth: 0.5)
-            )
         }
+        .glassEffect(.regular.interactive(), in: Capsule())
         .buttonStyle(ApplePressableButtonStyle())
     }
 }

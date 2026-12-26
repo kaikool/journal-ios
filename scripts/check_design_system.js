@@ -682,6 +682,13 @@ files.forEach(f => {
     }
   }
 
+  //   d. Badges, chips and segmented bars are glass too, never painted fills.
+  const CHROME_COMPONENT_FILES = ['AppBadges.swift', 'AppChips.swift', 'AppSegmentedBar.swift'];
+  if (CHROME_COMPONENT_FILES.includes(base) && !content.includes('.glassEffect(')) {
+    push('MISSING_GLASS_CHROME', 1, `${base} no longer uses glass for its badges, chips or segments`,
+      'Badges, chips and segmented bars draw glassEffect so they share the chrome of the buttons');
+  }
+
   if (rel.includes('/Features/') && content.includes('.glassEffect(')) {
     push('PROHIBIT_GLASS_OUTSIDE_BUTTONS', srcLines.findIndex(l => l.includes('.glassEffect(')) + 1, '.glassEffect(',
       'Use the shared buttons (AppPrimaryButton, AppActionPill, ModalToolbarButtons); they already carry the glass');

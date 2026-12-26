@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Unified Apple HIG Filter Chip with active selection states, optional icon, and count badge.
+/// Unified filter chip on the same glass as the buttons. A selected chip is prominent glass tinted
+/// with the active colour and a white label; an unselected one is plain glass with a secondary label.
 public struct AppFilterChip: View {
     public let title: String
     public let isSelected: Bool
@@ -28,46 +29,59 @@ public struct AppFilterChip: View {
         self.action = action
     }
     
+    private var label: some View {
+        HStack(spacing: 4.5) {
+            if let icon = icon {
+                Image(systemName: icon)
+                    .font(isSelected ? AppTypography.captionBold : AppTypography.captionMicro)
+            }
+            
+            Text(title)
+                .font(isSelected ? AppTypography.captionBold : AppTypography.captionMicro)
+                .lineLimit(1)
+            
+            if let count = count {
+                Text("\(count)")
+                    .font(AppTypography.badgeMicro)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(isSelected ? Color.white.opacity(0.28) : AppColors.secondaryBackground)
+                    .foregroundColor(isSelected ? .white : AppColors.secondaryText)
+                    .clipShape(Capsule())
+            }
+        }
+        .padding(.horizontal, 11)
+        .frame(height: height)
+    }
+    
     public var body: some View {
         Button {
             NativeHaptics.lightImpact()
             action()
         } label: {
-            HStack(spacing: 4.5) {
-                if let icon = icon {
-                    Image(systemName: icon)
-                        .font(isSelected ? AppTypography.captionBold : AppTypography.captionMicro)
-                }
-                
-                Text(title)
-                    .font(isSelected ? AppTypography.captionBold : AppTypography.captionMicro)
-                    .lineLimit(1)
-                
-                if let count = count {
-                    Text("\(count)")
-                        .font(AppTypography.badgeMicro)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(isSelected ? activeColor.opacity(0.25) : AppColors.secondaryBackground)
-                        .foregroundColor(isSelected ? activeColor : AppColors.secondaryText)
-                        .clipShape(Capsule())
-                }
-            }
-            .padding(.horizontal, 11)
-            .frame(height: height)
-            .background(isSelected ? activeColor.opacity(0.14) : AppColors.secondaryBackground.opacity(0.85))
-            .foregroundColor(isSelected ? activeColor : AppColors.secondaryText)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(isSelected ? activeColor.opacity(0.40) : AppColors.border.opacity(0.55), lineWidth: 0.8)
-            )
+            label
+                .foregroundColor(isSelected ? .white : AppColors.secondaryText)
+                .modifier(GlassChip(isSelected: isSelected, tint: activeColor))
         }
         .buttonStyle(ApplePressableButtonStyle())
     }
 }
 
-/// Unified Apple HIG Trade Tag / Badge with optional remove action.
+/// Applies the chip's glass: prominent tinted glass when selected, plain interactive glass otherwise.
+private struct GlassChip: ViewModifier {
+    let isSelected: Bool
+    let tint: Color
+    
+    func body(content: Content) -> some View {
+        if isSelected {
+            content.glassEffect(.regular.tint(tint).interactive(), in: Capsule())
+        } else {
+            content.glassEffect(.regular.interactive(), in: Capsule())
+        }
+    }
+}
+
+/// Unified trade tag on the same glass as the badges, tinted with its colour, with an optional remove action.
 public struct AppTag: View {
     public let title: String
     public let color: Color
@@ -108,10 +122,6 @@ public struct AppTag: View {
         }
         .padding(.horizontal, onRemove != nil ? 8 : 10)
         .padding(.vertical, 4)
-        .background(color.opacity(0.12))
-        .clipShape(Capsule())
-        .overlay(
-            Capsule().stroke(color.opacity(0.30), lineWidth: 0.8)
-        )
+        .glassEffect(.regular.tint(color), in: Capsule())
     }
 }

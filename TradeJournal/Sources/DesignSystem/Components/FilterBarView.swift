@@ -187,12 +187,7 @@ public struct FilterBarView<Actions: View>: View {
                 .minimumScaleFactor(0.85)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
-                .background(AppColors.cardBackground.opacity(0.85))
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(AppColors.border.opacity(0.5), lineWidth: 0.6)
-                )
+                .glassEffect(.regular, in: Capsule())
             
             Spacer(minLength: 4)
             
@@ -254,24 +249,9 @@ public struct FilterBarView<Actions: View>: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(AppColors.cardBackground.opacity(colorScheme == .dark ? 0.65 : 0.85))
-            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(colorScheme == .dark ? 0.16 : 0.45),
-                                Color.white.opacity(colorScheme == .dark ? 0.04 : 0.12)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.6
-                    )
-            )
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.2 : 0.04), radius: 4, x: 0, y: 1.5)
         }
+        // Interactive glass, like the filter chips next to it.
+        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
     
     private func accountMenuItemLabel(acc: Account) -> some View {
@@ -302,19 +282,19 @@ public struct FilterBarView<Actions: View>: View {
                         .fixedSize()
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4.5)
-                        .background(
-                            selectedRange == range ?
-                            AppColors.cardBackground : Color.clear
-                        )
-                        .foregroundColor(selectedRange == range ? AppColors.primaryText : AppColors.secondaryText)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .shadow(color: selectedRange == range ? Color.black.opacity(colorScheme == .dark ? 0.25 : 0.06) : Color.clear, radius: 2, x: 0, y: 1)
+                        .background {
+                            // Same selected look as the segmented bars: a capsule tinted with the brand colour.
+                            if selectedRange == range {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(AppColors.brand.opacity(colorScheme == .dark ? 0.32 : 0.18))
+                            }
+                        }
+                        .foregroundColor(selectedRange == range ? AppColors.brand : AppColors.secondaryText)
                 }
             }
         }
         .padding(2.5)
-        .background(AppColors.secondaryBackground.opacity(colorScheme == .dark ? 0.5 : 0.7))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .fixedSize(horizontal: true, vertical: false)
         .gesture(
             DragGesture(minimumDistance: 15, coordinateSpace: .local)
@@ -337,20 +317,6 @@ public struct FilterBarView<Actions: View>: View {
                         }
                     }
                 }
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(colorScheme == .dark ? 0.14 : 0.35),
-                            Color.white.opacity(colorScheme == .dark ? 0.03 : 0.1)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.6
-                )
         )
     }
     

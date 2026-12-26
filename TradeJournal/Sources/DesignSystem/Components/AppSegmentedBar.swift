@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Universal Apple HIG Sliding Segmented Bar & Tab List
-/// Features spring physics, matched geometry highlight, haptic feedback, and luxury dark mode styling.
+/// Universal Apple HIG Sliding Segmented Bar & Tab List on the same glass as the buttons: the track is
+/// one piece of glass and the selected segment is a capsule tinted with the brand colour, as on the
+/// dock. Spring physics, matched geometry highlight and haptic feedback are kept.
 public struct AppSegmentedBar<T: Hashable>: View {
     @Binding private var selection: T
     private let items: [T]
@@ -11,6 +12,7 @@ public struct AppSegmentedBar<T: Hashable>: View {
     private let isScrollable: Bool
     private let height: CGFloat
     @Namespace private var segmentNamespace
+    @Environment(\.colorScheme) private var colorScheme
     
     public init(
         selection: Binding<T>,
@@ -30,38 +32,33 @@ public struct AppSegmentedBar<T: Hashable>: View {
         self.height = height
     }
     
+    private var trackShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 11, style: .continuous)
+    }
+    
     public var body: some View {
-        if isScrollable {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
+        Group {
+            if isScrollable {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(items, id: \.self) { item in
+                            segmentButton(for: item, isScrollable: true)
+                        }
+                    }
+                    .padding(3)
+                }
+                .frame(height: height)
+            } else {
+                HStack(spacing: 2) {
                     ForEach(items, id: \.self) { item in
-                        segmentButton(for: item, isScrollable: true)
+                        segmentButton(for: item, isScrollable: false)
                     }
                 }
                 .padding(3)
+                .frame(height: height)
             }
-            .frame(height: height)
-            .background(AppColors.secondaryBackground.opacity(0.65))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(AppColors.border.opacity(0.45), lineWidth: 0.6)
-            )
-        } else {
-            HStack(spacing: 2) {
-                ForEach(items, id: \.self) { item in
-                    segmentButton(for: item, isScrollable: false)
-                }
-            }
-            .padding(3)
-            .frame(height: height)
-            .background(AppColors.secondaryBackground.opacity(0.65))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(AppColors.border.opacity(0.45), lineWidth: 0.6)
-            )
         }
+        .glassEffect(.regular, in: trackShape)
     }
     
     @ViewBuilder
@@ -90,24 +87,19 @@ public struct AppSegmentedBar<T: Hashable>: View {
                         .lineLimit(1)
                         .padding(.horizontal, 4.5)
                         .padding(.vertical, 1)
-                        .background(isSelected ? AppColors.brand : AppColors.cardBackground)
+                        .background(isSelected ? AppColors.brand : AppColors.secondaryBackground)
                         .foregroundColor(isSelected ? .white : AppColors.secondaryText)
                         .clipShape(Capsule())
                 }
             }
-            .foregroundColor(isSelected ? AppColors.primaryText : AppColors.secondaryText)
+            .foregroundColor(isSelected ? AppColors.brand : AppColors.secondaryText)
             .frame(maxWidth: isScrollable ? nil : .infinity, maxHeight: .infinity)
             .padding(.horizontal, isScrollable ? 12 : 0)
             .background {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(AppColors.cardBackground)
+                    Capsule()
+                        .fill(AppColors.brand.opacity(colorScheme == .dark ? 0.32 : 0.18))
                         .matchedGeometryEffect(id: "ACTIVE_SEGMENT", in: segmentNamespace)
-                        .shadow(color: Color.black.opacity(0.12), radius: 3, x: 0, y: 1.5)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(AppColors.border.opacity(0.5), lineWidth: 0.5)
-                        )
                 }
             }
             .contentShape(Rectangle())
@@ -117,6 +109,8 @@ public struct AppSegmentedBar<T: Hashable>: View {
 }
 
 // MARK: - Standardized 2-choice tactile segmented toggle (Apple HIG)
+/// Both choices are glass buttons: the selected one is prominent glass tinted with its colour and the
+/// other is plain glass.
 public struct AppBinarySegmentedToggle<T: Equatable>: View {
     @Binding private var selection: T
     private let firstOption: T
@@ -151,23 +145,34 @@ public struct AppBinarySegmentedToggle<T: Equatable>: View {
         self.secondActiveColor = secondActiveColor
     }
     
+    private func option(_ value: T, title: String, icon: String, tint: Color) -> some View {
+        let isSelected = selection == value
+        let label = HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(AppTypography.actionButton)
+            Text(title)
+                .font(AppTypography.actionButton)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 40)
+        .foregroundColor(isSelected ? .white : AppColors.secondaryText)
+        
+        return Group {
+            if isSelected {
+                label.glassEffect(.regular.tint(tint).interactive(), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else {
+                label.glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+    }
+    
     public var body: some View {
         HStack(spacing: 8) {
             Button {
                 NativeHaptics.selection()
                 selection = firstOption
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: firstIcon)
-                        .font(AppTypography.actionButton)
-                    Text(firstTitle)
-                        .font(AppTypography.actionButton)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background(selection == firstOption ? firstActiveColor : AppColors.secondaryBackground)
-                .foregroundColor(selection == firstOption ? .white : AppColors.secondaryText)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                option(firstOption, title: firstTitle, icon: firstIcon, tint: firstActiveColor)
             }
             .buttonStyle(ApplePressableButtonStyle())
             
@@ -175,17 +180,7 @@ public struct AppBinarySegmentedToggle<T: Equatable>: View {
                 NativeHaptics.selection()
                 selection = secondOption
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: secondIcon)
-                        .font(AppTypography.actionButton)
-                    Text(secondTitle)
-                        .font(AppTypography.actionButton)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 40)
-                .background(selection == secondOption ? secondActiveColor : AppColors.secondaryBackground)
-                .foregroundColor(selection == secondOption ? .white : AppColors.secondaryText)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                option(secondOption, title: secondTitle, icon: secondIcon, tint: secondActiveColor)
             }
             .buttonStyle(ApplePressableButtonStyle())
         }
