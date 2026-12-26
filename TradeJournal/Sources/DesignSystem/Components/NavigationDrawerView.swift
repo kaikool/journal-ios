@@ -4,18 +4,17 @@ import UIKit
 #endif
 
 /// Side panel for every page that is not on the bottom dock.
-/// - Glass panel in the same material as the dock, rounded on its trailing edge
-/// - Brand mark with the live status and the last sync time, then the account switcher
+/// - Glass material rounded on its trailing edge, kept light so the rows read clearly
+/// - Brand mark with the last sync time, then the account scope the pages are viewed in
 /// - Three groups (Journal, Trading, Workspace); the five dock tabs are not repeated here
 /// - Rows of at least 46pt with a plain symbol; the open page is marked by colour and weight
-/// - Footer: one quiet line with the last sync time and three small symbols (sync, privacy, theme)
+/// - Footer: one glass capsule with sync, privacy and theme; an active control opens up to show its state
 public struct NavigationDrawerView: View {
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
     @ObservedObject private var syncManager = SyncManager.shared
-    @ObservedObject private var realtime = SupabaseRealtimeService.shared
     @Environment(\.colorScheme) private var colorScheme
-
+    
     public init() {}
     
     private struct DrawerSection {
@@ -29,68 +28,6 @@ public struct NavigationDrawerView: View {
         DrawerSection(title: "Trading", tabs: [.propFirms, .playbooks, .missed, .importTrades]),
         DrawerSection(title: "Workspace", tabs: [.accounts, .settings])
     ]
-    
-    private var shortAccountDisplayName: String {
-        let raw = currentAccountDisplayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty, raw != "Trading Account" else { return "Account" }
-        
-        var clean = raw
-        let repls: [(String, String)] = [
-            ("The 5%ers", "5%ers"),
-            ("the5ers_", "5%ers "),
-            ("account the5ers_", "5%ers "),
-            ("The5ers", "5%ers"),
-            ("High Stakes", "HighStakes"),
-            ("HighStakes", "HighStakes"),
-            ("Bootcamp", "Bootcamp"),
-            ("Hyper Growth", "Growth"),
-            ("Challenge", ""),
-            ("Evaluation", ""),
-            ("Account", ""),
-            ("MetaTrader 5", "MT5"),
-            ("MetaTrader 4", "MT4"),
-            ("MetaTrader", "MT"),
-            ("cTrader", "cTrader")
-        ]
-        
-        for (pattern, repl) in repls {
-            clean = clean.replacingOccurrences(of: pattern, with: repl, options: .caseInsensitive)
-        }
-        
-        clean = clean.replacingOccurrences(of: " - ", with: " ")
-        clean = clean.replacingOccurrences(of: "  ", with: " ")
-        clean = clean.trimmingCharacters(in: .whitespacesAndNewlines)
-        
-        if clean.count > 18 {
-            let tokens = clean.components(separatedBy: " ").filter { !$0.isEmpty }
-            if tokens.count >= 2, let t0 = tokens.first, let t1 = tokens.dropFirst().first {
-                let candidate = "\(t0) \(t1)"
-                if candidate.count <= 18 {
-                    return candidate
-                }
-            }
-            return String(clean.prefix(16)) + "…"
-        }
-        return clean.isEmpty ? "Account" : clean
-    }
-    
-    private var currentAccountDisplayName: String {
-        if let acc = dataStore.selectedAccount {
-            return acc.name
-        }
-        if let first = dataStore.visibleAccounts.first {
-            return first.name
-        }
-        return "Trading Account"
-    }
-    
-    private var currentAccountBalanceFormatted: String {
-        guard let acc = dataStore.selectedAccount ?? dataStore.visibleAccounts.first else {
-            return Formatters.formatCurrency(0, currency: AppEnvironment.shared.currentCurrency)
-        }
-        let curr = acc.currency.isEmpty ? "USD" : acc.currency
-        return Formatters.formatCurrency(acc.initialBalance, currency: curr, isPrivate: env.isPrivacyModeEnabled)
-    }
     
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -123,9 +60,10 @@ public struct NavigationDrawerView: View {
             footerBar
         }
         .frame(width: 300)
-        // The blurred, dimmed page shows through the panel; the tint keeps the rows readable.
+        // The page shows through only faintly: the panel stays a light surface, with the glass tiles
+        // and the footer capsule carrying the glass look.
         .background(.ultraThinMaterial)
-        .background(AppColors.cardBackground.opacity(colorScheme == .dark ? 0.30 : 0.38).ignoresSafeArea())
+        .background(AppColors.cardBackground.opacity(colorScheme == .dark ? 0.78 : 0.92).ignoresSafeArea())
         .clipShape(
             UnevenRoundedRectangle(
                 topLeadingRadius: 0,
@@ -147,26 +85,27 @@ public struct NavigationDrawerView: View {
         )
     }
     
-    // MARK: - Header: brand mark, live status, close
+    // MARK: - Header: brand mark, sync status, close
     
-    private var realtimeLabel: String {
-        switch realtime.state {
-        case .connected: return "Live"
-        case .connecting, .reconnecting: return "Linking"
-        case .disconnected: return "Offline"
+    /// The line under the name reports the data, not the realtime socket: a sync in progress, a sync
+    /// that failed, or the time of the last finished one.
+    private var syncLine: (text: String, color: Color) {
+        if dataStore.isSyncing || syncManager.isSyncing {
+            return ("Syncing…", AppColors.brand)
         }
-    }
-    
-    private var realtimeColor: Color {
-        switch realtime.state {
-        case .connected: return AppColors.profit
-        case .connecting, .reconnecting: return AppColors.brand
-        case .disconnected: return AppColors.secondaryText
+        if dataStore.lastSyncError != nil {
+            return ("Sync failed · tap Sync to retry", AppColors.loss)
         }
+        if syncManager.lastSyncDate ?? dataStore.lastSyncDate != nil {
+            return (syncManager.formattedLastSyncTime, AppColors.profit)
+        }
+        return ("Not synced yet", AppColors.secondaryText)
     }
     
     private var headerView: some View {
-        HStack(spacing: 10) {
+        let line = syncLine
+        
+        return HStack(spacing: 10) {
             LogoMarkView(size: 30)
             
             VStack(alignment: .leading, spacing: 2) {
@@ -176,12 +115,13 @@ public struct NavigationDrawerView: View {
                 
                 HStack(spacing: 5) {
                     Circle()
-                        .fill(realtimeColor)
+                        .fill(line.color)
                         .frame(width: 6, height: 6)
-                    Text("\(realtimeLabel) · \(syncManager.formattedLastSyncTime)")
+                    Text(line.text)
                         .font(AppTypography.captionMicro)
                         .foregroundColor(AppColors.secondaryText)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
             }
             
@@ -214,22 +154,83 @@ public struct NavigationDrawerView: View {
         .padding(.bottom, 12)
     }
     
-    // MARK: - Account Switcher & Balance
+    // MARK: - Account Scope
+    
+    /// The pages are viewed either in one account or in all of them. "all", the default id and an id
+    /// that matches no visible account all mean every visible account, as in the trade list.
+    private var scopedAccount: Account? {
+        let id = dataStore.selectedAccountId
+        guard !id.isEmpty, id != "all", id != "default-acc" else { return nil }
+        return dataStore.visibleAccounts.first { $0.id.isEquivalentAccountId(to: id) }
+    }
+    
+    private func shortName(_ raw: String) -> String {
+        var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let replacements: [(String, String)] = [
+            ("The 5%ers", "5%ers"),
+            ("the5ers_", "5%ers "),
+            ("The5ers", "5%ers"),
+            ("High Stakes", "HighStakes"),
+            ("Hyper Growth", "Growth"),
+            ("Challenge", ""),
+            ("Evaluation", ""),
+            ("Account", ""),
+            ("MetaTrader 5", "MT5"),
+            ("MetaTrader 4", "MT4"),
+            ("MetaTrader", "MT")
+        ]
+        for (pattern, replacement) in replacements {
+            clean = clean.replacingOccurrences(of: pattern, with: replacement, options: .caseInsensitive)
+        }
+        clean = clean.replacingOccurrences(of: " - ", with: " ")
+            .replacingOccurrences(of: "  ", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty { clean = raw }
+        return clean.count > 24 ? String(clean.prefix(23)) + "…" : clean
+    }
+    
+    /// One account shows its balance; the combined scope shows how many accounts it covers, because
+    /// the accounts may be in different currencies.
+    private var scopeDetail: String {
+        if let account = scopedAccount {
+            let currency = account.currency.isEmpty ? "USD" : account.currency
+            return Formatters.formatCurrency(account.initialBalance, currency: currency, isPrivate: env.isPrivacyModeEnabled)
+        }
+        let count = dataStore.visibleAccounts.count
+        return count == 1 ? "1 account" : "\(count) accounts"
+    }
+    
+    private func selectScope(_ id: String) {
+        triggerHaptic()
+        dataStore.selectAccount(id: id)
+    }
     
     private var accountCard: some View {
         Menu {
             if dataStore.visibleAccounts.count > 1 {
-                Section("Switch Account") {
-                    ForEach(dataStore.visibleAccounts) { acc in
-                        Button {
-                            triggerHaptic()
-                            dataStore.selectAccount(id: acc.id)
-                        } label: {
-                            HStack {
-                                Text(Formatters.cleanAccountName(acc.name, balance: acc.initialBalance))
-                                if dataStore.selectedAccount?.id == acc.id {
-                                    Image(systemName: "checkmark")
-                                }
+                Section {
+                    Button {
+                        selectScope("all")
+                    } label: {
+                        HStack {
+                            Text("All Accounts")
+                            if scopedAccount == nil {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+            
+            Section("Switch Account") {
+                ForEach(dataStore.visibleAccounts) { acc in
+                    Button {
+                        selectScope(acc.id)
+                    } label: {
+                        HStack {
+                            Text(shortName(acc.name))
+                            if scopedAccount?.id == acc.id {
+                                Image(systemName: "checkmark")
                             }
                         }
                     }
@@ -248,21 +249,21 @@ public struct NavigationDrawerView: View {
                 }
             }
         } label: {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(AppColors.profit)
-                    .frame(width: 8, height: 8)
+            HStack(spacing: 10) {
+                Image(systemName: scopedAccount == nil ? "square.stack.3d.up" : "creditcard")
+                    .font(AppTypography.iconSmall)
+                    .foregroundColor(AppColors.secondaryText)
                 
-                Text(shortAccountDisplayName)
+                Text(scopedAccount.map { shortName($0.name) } ?? "All Accounts")
                     .font(AppTypography.rowTitle)
                     .foregroundColor(AppColors.primaryText)
                     .lineLimit(1)
                 
                 Spacer(minLength: 6)
                 
-                Text(currentAccountBalanceFormatted)
-                    .font(AppTypography.statValue)
-                    .foregroundColor(AppColors.profit)
+                Text(scopeDetail)
+                    .font(AppTypography.rowTitle)
+                    .foregroundColor(AppColors.secondaryText)
                     .lineLimit(1)
                 
                 Image(systemName: "chevron.up.chevron.down")
@@ -274,9 +275,9 @@ public struct NavigationDrawerView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
-        // The account row is a glass tile, like the panel and the dock around it.
+        // The account row is a glass tile, like the footer capsule below it.
         .glassEffect(.regular, in: .rect(cornerRadius: 14))
-        .accessibilityLabel("Account \(shortAccountDisplayName), balance \(currentAccountBalanceFormatted)")
+        .accessibilityLabel("Viewing \(scopedAccount.map { shortName($0.name) } ?? "All Accounts"), \(scopeDetail)")
         .accessibilityHint("Opens the account switcher")
     }
     
@@ -328,17 +329,30 @@ public struct NavigationDrawerView: View {
         .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
     }
     
-    // MARK: - Footer: Sync now, Privacy, Theme
+    // MARK: - Footer: Sync, Privacy, Theme
     
-    /// One small glass capsule centred at the bottom: sync, privacy (a lock, not an eye) and theme as
-    /// 16pt regular symbols, each in a 44x40 hit area. The active control shows its filled symbol on a
-    /// tinted circle in brand colour. No captions, boxes or markers.
+    private var isSyncRunning: Bool {
+        dataStore.isSyncing || syncManager.isSyncing
+    }
+    
+    private var themeTitle: String {
+        switch env.appTheme {
+        case .system: return ""
+        case .dark: return "Dark"
+        case .light: return "Light"
+        }
+    }
+    
+    /// One glass capsule centred at the bottom. An active control opens up to show its state as a word
+    /// next to the filled symbol ("Hidden", "Dark", "Syncing"), so the change is visible without a
+    /// background behind the symbol.
     private var footerBar: some View {
-        HStack(spacing: 4) {
-            footerSymbolButton(
+        HStack(spacing: 2) {
+            footerControl(
                 symbol: "arrow.triangle.2.circlepath",
-                isOn: false,
-                spins: dataStore.isSyncing,
+                title: "Syncing",
+                isOn: isSyncRunning,
+                spins: isSyncRunning,
                 label: "Sync now",
                 value: syncManager.formattedLastSyncTime
             ) {
@@ -347,8 +361,9 @@ public struct NavigationDrawerView: View {
                 }
             }
             
-            footerSymbolButton(
+            footerControl(
                 symbol: env.isPrivacyModeEnabled ? "lock.fill" : "lock.open",
+                title: "Hidden",
                 isOn: env.isPrivacyModeEnabled,
                 spins: false,
                 label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off",
@@ -357,8 +372,9 @@ public struct NavigationDrawerView: View {
                 env.togglePrivacyMode()
             }
             
-            footerSymbolButton(
+            footerControl(
                 symbol: themeIcon,
+                title: themeTitle,
                 isOn: env.appTheme != .system,
                 spins: false,
                 label: "Theme: \(env.appTheme.rawValue)",
@@ -374,8 +390,9 @@ public struct NavigationDrawerView: View {
         .padding(.bottom, max(AppSafeArea.bottomInset, 10))
     }
     
-    private func footerSymbolButton(
+    private func footerControl(
         symbol: String,
+        title: String,
         isOn: Bool,
         spins: Bool,
         label: String,
@@ -386,22 +403,28 @@ public struct NavigationDrawerView: View {
             triggerHaptic()
             action()
         } label: {
-            Image(systemName: symbol)
-                .font(AppTypography.iconMedium)
-                .fontWeight(.regular)
-                .symbolVariant(isOn ? .fill : .none)
-                .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
-                .rotationEffect(spins ? .degrees(360) : .zero)
-                .animation(spins ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spins)
-                .frame(width: 32, height: 32)
-                .background {
-                    if isOn {
-                        Circle()
-                            .fill(AppColors.brand.opacity(colorScheme == .dark ? 0.28 : 0.16))
-                    }
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(AppTypography.iconMedium)
+                    .fontWeight(isOn ? .semibold : .regular)
+                    .symbolEffect(.bounce, value: isOn)
+                    .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
+                    .rotationEffect(spins ? .degrees(360) : .zero)
+                    .animation(spins ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spins)
+                    .padding(spins ? 0 : 1)
+                
+                if isOn && !title.isEmpty {
+                    Text(title)
+                        .font(AppTypography.captionMicro.weight(.semibold))
+                        .foregroundColor(AppColors.brand)
+                        .fixedSize()
+                        .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
-                .frame(width: 44, height: 40)
-                .contentShape(Rectangle())
+            }
+            .padding(.horizontal, isOn && !title.isEmpty ? 12 : 0)
+            .frame(minWidth: 44, minHeight: 40)
+            .contentShape(Rectangle())
+            .animation(AppAnimations.springStandard, value: isOn)
         }
         .buttonStyle(ApplePressableButtonStyle())
         .disabled(spins)

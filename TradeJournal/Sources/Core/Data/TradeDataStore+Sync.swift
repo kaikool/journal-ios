@@ -157,6 +157,13 @@ extension TradeDataStore {
             saveToDisk(immediate: true)
         }
 
+        // A finished cloud sync counts as a sync even when it runs outside SyncManager (background
+        // backup, a connection test, restore), so "Last sync" reflects it too.
+        await MainActor.run {
+            guard SupabaseSyncRunTracker.shared.isCurrent(runID) else { return }
+            self.lastSyncDate = Date()
+        }
+        
         if !isBackground {
             await MainActor.run {
                 guard SupabaseSyncRunTracker.shared.isCurrent(runID) else { return }
