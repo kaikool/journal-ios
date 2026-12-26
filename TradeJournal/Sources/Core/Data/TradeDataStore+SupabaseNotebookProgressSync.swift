@@ -85,9 +85,8 @@ extension TradeDataStore {
         do {
             let remoteSettings = try await SupabaseService.shared.fetchSettings()
             let remoteAiValue = remoteSettings.first(where: { $0.key == "ai_reflection" })?.value
-            let remoteStamp = remoteSettings.first(where: { $0.key == "ai_reflection_updated_at" })?.value
-                .flatMap { Double($0) }
-                .map { Date(timeIntervalSince1970: $0) }
+            let remoteStampRaw = remoteSettings.first(where: { $0.key == "ai_reflection_updated_at" })?.value
+            let remoteStamp: Date? = remoteStampRaw.flatMap { Double($0) }.map { Date(timeIntervalSince1970: $0) }
 
             let localNonDefault = aiSettings != AiSettingsConfig.default
 

@@ -57,7 +57,7 @@ extension TradeDataStore {
         }
         
         var mergedAccountList = localAccounts.filter { !$0.name.hasPrefix("Account ") }
-        let existingAccIds = Set(mergedAccountList.map(\.normalizedAccountIdentity))
+        let existingAccIds = Set(mergedAccountList.map { $0.id.normalizedAccountIdentity })
         
         for p in propAccounts {
             if let jId = p.journalAccountId, !jId.isEmpty, !isTombstoned(jId) {

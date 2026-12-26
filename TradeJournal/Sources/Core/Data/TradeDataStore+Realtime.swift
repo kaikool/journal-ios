@@ -16,8 +16,22 @@ extension TradeDataStore {
             if local.updatedAt != nil && remote.updatedAt == nil {
                 return
             }
-            var merged = remote
-            merged.id = local.id
+            let merged = Account(
+                id: local.id,
+                name: remote.name,
+                broker: remote.broker,
+                kind: remote.kind,
+                currency: remote.currency,
+                initialBalance: remote.initialBalance,
+                profitCalcMethod: remote.profitCalcMethod,
+                autoSync: remote.autoSync,
+                lastSyncAt: remote.lastSyncAt,
+                archivedAt: remote.archivedAt,
+                visibleInJournal: remote.visibleInJournal ?? local.visibleInJournal,
+                propProgram: remote.propProgram,
+                createdAt: local.createdAt,
+                updatedAt: remote.updatedAt
+            )
             accounts[idx] = merged
         } else {
             accounts.append(remote)

@@ -187,16 +187,16 @@ extension TradeDataStore {
             let isAuthoritativeMT5Account: (String) -> Bool = { accountId in
                 if accountId.isMT5AccountIdentifier { return true }
                 if authoritativeMT5AccountIds.contains(accountId.normalizedAccountIdentity) { return true }
-                if let matched = accounts.first(where: { $0.id == accountId || $0.id.isEquivalentAccountId(to: accountId) }) {
+                if let matched = self.accounts.first(where: { $0.id == accountId || $0.id.isEquivalentAccountId(to: accountId) }) {
                     return authoritativeMT5AccountIds.contains(matched.id.normalizedAccountIdentity)
                 }
                 return false
             }
             let knownRemoteAccount: (String) -> Account? = { accountId in
-                if pendingDeletedAccountIds.contains(accountId) || pendingDeletedAccountIds.contains(where: { $0.isEquivalentAccountId(to: accountId) }) {
+                if self.pendingDeletedAccountIds.contains(accountId) || self.pendingDeletedAccountIds.contains(where: { $0.isEquivalentAccountId(to: accountId) }) {
                     return nil
                 }
-                guard let matched = accounts.first(where: { $0.id == accountId || $0.id.isEquivalentAccountId(to: accountId) }) else { return nil }
+                guard let matched = self.accounts.first(where: { $0.id == accountId || $0.id.isEquivalentAccountId(to: accountId) }) else { return nil }
                 if Self.isDemoAccountRecord(matched) { return nil }
                 return matched
             }

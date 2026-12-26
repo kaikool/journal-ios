@@ -34,7 +34,7 @@ public final class TradeAICoachViewModel: ObservableObject {
     @Published public var isChartInteracting: Bool = false
 
     private var coachingGeneration: Int = 0
-    private var followUpTask: Task<Void, Never>?
+    var followUpTask: Task<Void, Never>?
     private var barsRefreshTask: Task<Void, Never>?
 
     public init(trade: Trade, onTradeUpdated: ((Trade) -> Void)? = nil) {

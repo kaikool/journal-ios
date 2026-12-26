@@ -90,7 +90,7 @@ extension TradeDataStore {
             let propAccountsToUpload = propAccounts.filter { p in
                 !pendingDeletedPropAccountIds.contains(p.id) &&
                 !pendingDeletedPropAccountIds.contains(where: { $0.isEquivalentAccountId(to: p.id) }) &&
-                !(p.journalAccountId.map { pendingDeletedAccountIds.contains($0) || pendingDeletedAccountIds.contains(where: { d in d.isEquivalentAccountId(to: $0) }) } ?? false)
+                !(p.journalAccountId.map { jId in pendingDeletedAccountIds.contains(jId) || pendingDeletedAccountIds.contains(where: { d in d.isEquivalentAccountId(to: jId) }) } ?? false)
             }
             if !propAccountsToUpload.isEmpty {
                 do {

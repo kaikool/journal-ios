@@ -49,8 +49,9 @@ extension TradeDataStore {
             return
         }
 
-        let task = Task { @MainActor [weak self] in
-            await self?.performSupabaseSync(isBackground: isBackground)
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            await self.performSupabaseSync(isBackground: isBackground)
         }
         activeSupabaseSyncTask = task
         await task.value
