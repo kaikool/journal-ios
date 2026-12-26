@@ -87,51 +87,29 @@ public struct ShellHeaderView: View {
     private var headerRow: some View {
         HStack(spacing: 10) {
             
-// The brand mark and the page title sit together, on nothing; tapping them opens the navigation panel.
-            
+// The brand mark and the page title share one glass pill; tapping it opens the navigation panel.
 Button {
-            
     NativeHaptics.lightImpact()
-            
     withAnimation(AppAnimations.springStandard) {
-            
         env.isDrawerOpen.toggle()
-            
     }
-            
 } label: {
-            
     HStack(spacing: 8) {
-            
         LogoMarkView(size: 24)
-            
         // The title shrinks a little before it truncates.
-            
         Text(currentTabTitle)
-            
             .font(AppTypography.pageHeroTitle)
-            
             .foregroundColor(AppColors.primaryText)
-            
             .lineLimit(1)
-            
             .minimumScaleFactor(0.85)
-            
             .truncationMode(.tail)
-            
     }
-            
     .padding(.horizontal, 12)
-            
     .padding(.vertical, 6)
-            
     .contentShape(Capsule())
-            
-            
+    .glassEffect(.regular.interactive(), in: Capsule())
 }
-            
 .buttonStyle(ApplePressableButtonStyle())
-            
 .accessibilityLabel("Open navigation menu")
             
             Spacer(minLength: 6)
