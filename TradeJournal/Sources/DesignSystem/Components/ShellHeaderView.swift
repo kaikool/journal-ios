@@ -4,11 +4,10 @@ import SwiftUI
 /// - Brand logo emblem button as the primary drawer navigation trigger
 /// - Clean, confident page identity title (18pt bold rounded typography)
 /// - Quick AI Scanner action button for instant pre-trade analysis from any screen
-/// - Sleek, understated Apple background with hairline bottom separator
+/// - Transparent: no band behind the title; the controls alone carry glass
 public struct ShellHeaderView: View {
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var showPreTradeAnalysis: Bool = false
     @State private var showAiReflection: Bool = false
@@ -61,21 +60,12 @@ public struct ShellHeaderView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 36)
-                .background(AppColors.secondaryBackground.opacity(0.85))
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule().stroke(AppColors.border.opacity(0.9), lineWidth: 1.0)
-                )
+                // The search field is a glass capsule, like the buttons around it.
+                .glassEffect(.regular, in: Capsule())
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
-        }
-        .background(headerGlass)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(AppColors.border.opacity(0.55))
-                .frame(height: 0.5)
         }
         .sheet(isPresented: $showPreTradeAnalysis) {
             PreTradeAnalysisSheet(initialSymbol: "XAUUSD")
@@ -91,22 +81,6 @@ public struct ShellHeaderView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-    }
-    
-    // MARK: - Glass
-    /// The page scrolls under the header and shows through the blur. Reduce Transparency, or a device
-    /// where blur is switched off, gets the solid page colour instead.
-    private var headerGlass: some View {
-        Group {
-            if reduceTransparency {
-                AppColors.background
-            } else {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .overlay(AppColors.background.opacity(0.22))
-            }
-        }
-        .ignoresSafeArea(edges: .top)
     }
     
     // MARK: - Title Row
