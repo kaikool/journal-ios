@@ -87,7 +87,7 @@ public struct ShellHeaderView: View {
     private var headerRow: some View {
         HStack(spacing: 10) {
             
-// The brand mark and the page title share one glass pill; tapping it opens the navigation panel.
+// The brand mark and the page title sit together, on nothing; tapping them opens the navigation panel.
             
 Button {
             
@@ -127,7 +127,6 @@ Button {
             
     .contentShape(Capsule())
             
-    .glassEffect(.regular.interactive(), in: Capsule())
             
 }
             

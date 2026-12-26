@@ -69,6 +69,15 @@ public struct NavigationDrawerView: View {
             
             footerBar
         }
+        // The panel is redrawn from the live state when it starts to show: on open and at the start of a drag.
+        .onChange(of: env.isDrawerOpen) { _, open in
+            if open {
+                refreshToken += 1
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .appDrawerWillShow)) { _ in
+            refreshToken += 1
+        }
         .onReceive(refreshTick) { _ in
             if env.isDrawerOpen {
                 refreshToken += 1

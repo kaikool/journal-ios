@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Universal Apple HIG Sliding Segmented Bar & Tab List on the same glass as the buttons: the track is
-/// one piece of glass and the selected segment is a capsule tinted with the brand colour, as on the
-/// dock. Spring physics, matched geometry highlight and haptic feedback are kept.
+/// Universal Apple HIG Sliding Segmented Bar & Tab List. There is no track: the segments sit on the page and
+/// the selected one is a capsule tinted with the brand colour, as on the dock. Spring physics, the
+/// matched-geometry highlight and haptic feedback are kept.
 public struct AppSegmentedBar<T: Hashable>: View {
     @Binding private var selection: T
     private let items: [T]
@@ -32,10 +32,6 @@ public struct AppSegmentedBar<T: Hashable>: View {
         self.height = height
     }
     
-    private var trackShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 11, style: .continuous)
-    }
-    
     public var body: some View {
         Group {
             if isScrollable {
@@ -58,7 +54,6 @@ public struct AppSegmentedBar<T: Hashable>: View {
                 .frame(height: height)
             }
         }
-        .glassEffect(.regular, in: trackShape)
     }
     
     @ViewBuilder

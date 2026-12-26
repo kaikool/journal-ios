@@ -261,10 +261,9 @@ private struct InteractiveDrawerOverlay: View {
                     }
                 }
             
-            // Drawer View with hardware-accelerated translation. It takes a new identity on every open,
-            // so each open starts from the live state instead of what was true when the app launched.
+            // Drawer View with hardware-accelerated translation. It keeps its identity across open and close:
+            // rebuilding it at the end of the swipe made the panel flash.
             NavigationDrawerView()
-                .id(env.isDrawerOpen)
                 .frame(width: drawerWidth)
                 .offset(x: drawerOffset)
                 .shadow(
@@ -305,6 +304,12 @@ private struct InteractiveDrawerOverlay: View {
             }
         }
         // Swipe to Close gesture when drawer is open
+        // A drag that starts to reveal the panel asks it to redraw from the live state.
+        .onChange(of: dragOffset) { _, offset in
+            if offset > 0 {
+                NotificationCenter.default.post(name: .appDrawerWillShow, object: nil)
+            }
+        }
         .gesture(
             env.isDrawerOpen ?
             DragGesture(minimumDistance: 10, coordinateSpace: .local)
