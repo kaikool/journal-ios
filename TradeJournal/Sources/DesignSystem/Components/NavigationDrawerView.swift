@@ -5,14 +5,17 @@ import UIKit
 
 /// Side panel for every page that is not on the bottom dock.
 /// - Glass material rounded on its trailing edge, kept light so the rows read clearly
-/// - Brand mark with the last sync time, then the account scope the pages are viewed in
+/// - Brand mark with a status line that matches the header pill, then the account scope the pages are
+///   viewed in
 /// - Three groups (Journal, Trading, Workspace); the five dock tabs are not repeated here
 /// - Rows of at least 46pt with a plain symbol; the open page is marked by colour and weight
-/// - Footer: one glass capsule with sync, privacy and theme; an active control opens up to show its state
+/// - Footer: one glass capsule with three symbols that show their state by changing shape
+///   (sync turns while it runs, privacy is an open or closed lock, theme is a sun or a moon)
 public struct NavigationDrawerView: View {
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
     @ObservedObject private var syncManager = SyncManager.shared
+    @ObservedObject private var realtime = SupabaseRealtimeService.shared
     @Environment(\.colorScheme) private var colorScheme
     
     public init() {}
@@ -85,24 +88,39 @@ public struct NavigationDrawerView: View {
         )
     }
     
-    // MARK: - Header: brand mark, sync status, close
+    // MARK: - Header: brand mark, status line, close
     
-    /// The line under the name reports the data, not the realtime socket: a sync in progress, a sync
-    /// that failed, or the time of the last finished one.
+    /// The same connection the header pill reports, followed by the time remote data last arrived.
     private var syncLine: (text: String, color: Color) {
-        if dataStore.isSyncing || syncManager.isSyncing {
+        if isSyncRunning {
             return ("Syncing…", AppColors.brand)
         }
         if let error = dataStore.lastSyncError, !error.lowercased().contains("cancel") {
             return ("Sync failed · tap Sync to retry", AppColors.loss)
         }
-        if dataStore.lastSyncDate != nil || syncManager.lastSyncDate != nil {
-            return (syncManager.formattedLastSyncTime, AppColors.profit)
+        let updated = relativeTime(since: latestOf(syncManager.lastSyncDate, dataStore.lastSyncDate, realtime.lastEventDate))
+        switch realtime.state {
+        case .connected:
+            return (updated.map { "Live · updated \($0)" } ?? "Live", AppColors.profit)
+        case .connecting, .reconnecting:
+            return ("Connecting…", AppColors.brand)
+        case .disconnected:
+            return (updated.map { "Updated \($0)" } ?? "Offline", AppColors.secondaryText)
         }
-        if let summary = dataStore.lastSyncSummary, summary.lowercased().contains("no connections") {
-            return ("Sync not set up · open Settings", AppColors.secondaryText)
-        }
-        return ("Not synced yet", AppColors.secondaryText)
+    }
+    
+    private func latestOf(_ dates: Date?...) -> Date? {
+        dates.compactMap { $0 }.max()
+    }
+    
+    private func relativeTime(since date: Date?) -> String? {
+        guard let date else { return nil }
+        let seconds = Int(Date().timeIntervalSince(date))
+        if seconds < 60 { return "just now" }
+        if seconds < 3600 { return "\(max(1, seconds / 60))m ago" }
+        if seconds < 86400 { return "\(seconds / 3600)h ago" }
+        let days = seconds / 86400
+        return days == 1 ? "yesterday" : "\(days)d ago"
     }
     
     private var headerView: some View {
@@ -159,22 +177,21 @@ public struct NavigationDrawerView: View {
     
     // MARK: - Account Scope
     
-    /// The pages are viewed either in one account or in all of them. "all", the default id and an id
-    /// that matches no visible account all mean every visible account, as in the trade list.
-    private var onlyVisibleAccount: Account? {
-        dataStore.visibleAccounts.count == 1 ? dataStore.visibleAccounts.first : nil
+    /// The accounts the combined scope covers. When no account is marked as displayed, the pages still
+    /// show the data of every account, so all accounts stand in.
+    private var scopeAccounts: [Account] {
+        dataStore.visibleAccounts.isEmpty ? dataStore.accounts : dataStore.visibleAccounts
     }
-
+    
+    /// The pages are viewed either in one account or in all of them. "all", the default id and an
+    /// unknown id cover every account in scope; with a single one, that account is the scope.
     private var scopedAccount: Account? {
         let id = dataStore.selectedAccountId
-        guard !id.isEmpty, id != "all", id != "default-acc" else {
-            return onlyVisibleAccount
-        }
-        // A hidden or archived account can still be the scope, so all accounts are searched.
-        if let match = dataStore.accounts.first(where: { $0.id.isEquivalentAccountId(to: id) }) {
+        if !id.isEmpty, id != "all", id != "default-acc",
+           let match = dataStore.accounts.first(where: { $0.id.isEquivalentAccountId(to: id) }) {
             return match
         }
-        return onlyVisibleAccount
+        return scopeAccounts.count == 1 ? scopeAccounts.first : nil
     }
     
     private func shortName(_ raw: String) -> String {
@@ -202,6 +219,10 @@ public struct NavigationDrawerView: View {
         return clean.count > 24 ? String(clean.prefix(23)) + "…" : clean
     }
     
+    private var scopeTitle: String {
+        scopedAccount.map { shortName($0.name) } ?? "All Accounts"
+    }
+    
     /// One account shows its balance; the combined scope shows how many accounts it covers, because
     /// the accounts may be in different currencies.
     private var scopeDetail: String {
@@ -209,7 +230,7 @@ public struct NavigationDrawerView: View {
             let currency = account.currency.isEmpty ? "USD" : account.currency
             return Formatters.formatCurrency(account.initialBalance, currency: currency, isPrivate: env.isPrivacyModeEnabled)
         }
-        let count = dataStore.visibleAccounts.count
+        let count = scopeAccounts.count
         return count == 1 ? "1 account" : "\(count) accounts"
     }
     
@@ -220,7 +241,7 @@ public struct NavigationDrawerView: View {
     
     private var accountCard: some View {
         Menu {
-            if dataStore.visibleAccounts.count > 1 {
+            if scopeAccounts.count > 1 {
                 Section {
                     Button {
                         selectScope("all")
@@ -236,7 +257,7 @@ public struct NavigationDrawerView: View {
             }
             
             Section("Switch Account") {
-                ForEach(dataStore.visibleAccounts) { acc in
+                ForEach(scopeAccounts) { acc in
                     Button {
                         selectScope(acc.id)
                     } label: {
@@ -267,7 +288,7 @@ public struct NavigationDrawerView: View {
                     .font(AppTypography.iconSmall)
                     .foregroundColor(AppColors.secondaryText)
                 
-                Text(scopedAccount.map { shortName($0.name) } ?? "All Accounts")
+                Text(scopeTitle)
                     .font(AppTypography.rowTitle)
                     .foregroundColor(AppColors.primaryText)
                     .lineLimit(1)
@@ -290,7 +311,7 @@ public struct NavigationDrawerView: View {
         .buttonStyle(ApplePressableButtonStyle())
         // The account row is a glass tile, like the footer capsule below it.
         .glassEffect(.regular, in: .rect(cornerRadius: 14))
-        .accessibilityLabel("Viewing \(scopedAccount.map { shortName($0.name) } ?? "All Accounts"), \(scopeDetail)")
+        .accessibilityLabel("Viewing \(scopeTitle), \(scopeDetail)")
         .accessibilityHint("Opens the account switcher")
     }
     
@@ -348,23 +369,20 @@ public struct NavigationDrawerView: View {
         dataStore.isSyncing || syncManager.isSyncing
     }
     
-    private var themeTitle: String {
-        switch env.appTheme {
-        case .system: return ""
-        case .dark: return "Dark"
-        case .light: return "Light"
-        }
+    /// The symbol shows the appearance in use, not the preference: a sun in light mode, a moon in
+    /// dark mode, whichever way the mode was chosen.
+    private var themeIcon: String {
+        colorScheme == .dark ? "moon.fill" : "sun.max.fill"
     }
     
-    /// One glass capsule centred at the bottom. An active control opens up to show its state as a word
-    /// next to the filled symbol ("Hidden", "Dark", "Syncing"), so the change is visible without a
-    /// background behind the symbol.
+    /// One glass capsule centred at the bottom. Each symbol shows its state by its shape: sync turns
+    /// while it runs, privacy is an open lock when amounts are shown and a closed one when they are
+    /// hidden, theme is a sun or a moon. An active symbol takes the brand colour.
     private var footerBar: some View {
         HStack(spacing: 2) {
-            footerControl(
+            footerSymbolButton(
                 symbol: "arrow.triangle.2.circlepath",
-                title: "Syncing",
-                isOn: isSyncRunning,
+                isOn: false,
                 spins: isSyncRunning,
                 label: "Sync now",
                 value: syncManager.formattedLastSyncTime
@@ -374,9 +392,8 @@ public struct NavigationDrawerView: View {
                 }
             }
             
-            footerControl(
+            footerSymbolButton(
                 symbol: env.isPrivacyModeEnabled ? "lock.fill" : "lock.open",
-                title: "Hidden",
                 isOn: env.isPrivacyModeEnabled,
                 spins: false,
                 label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off",
@@ -385,12 +402,11 @@ public struct NavigationDrawerView: View {
                 env.togglePrivacyMode()
             }
             
-            footerControl(
+            footerSymbolButton(
                 symbol: themeIcon,
-                title: themeTitle,
                 isOn: env.appTheme != .system,
                 spins: false,
-                label: "Theme: \(env.appTheme.rawValue)",
+                label: "Theme: \(env.appTheme.rawValue), \(colorScheme == .dark ? "dark" : "light")",
                 value: nil
             ) {
                 env.toggleTheme()
@@ -403,9 +419,8 @@ public struct NavigationDrawerView: View {
         .padding(.bottom, max(AppSafeArea.bottomInset, 10))
     }
     
-    private func footerControl(
+    private func footerSymbolButton(
         symbol: String,
-        title: String,
         isOn: Bool,
         spins: Bool,
         label: String,
@@ -416,49 +431,20 @@ public struct NavigationDrawerView: View {
             triggerHaptic()
             action()
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(AppTypography.iconMedium)
-                    .fontWeight(isOn ? .semibold : .regular)
-                    .symbolEffect(.bounce, value: isOn)
-                    .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
-                    .rotationEffect(spins ? .degrees(360) : .zero)
-                    .animation(spins ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spins)
-                    .padding(spins ? 0 : 1)
-                
-                if isOn && !title.isEmpty {
-                    Text(title)
-                        .font(AppTypography.captionMicro.weight(.semibold))
-                        .foregroundColor(AppColors.brand)
-                        .fixedSize()
-                        .transition(.scale(scale: 0.8).combined(with: .opacity))
-                }
-            }
-            .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
-            .padding(.horizontal, isOn && !title.isEmpty ? 12 : 0)
-            .frame(minWidth: 44, minHeight: 40)
-            // Same selected look as the dock: a tinted capsule opens up around the symbol and its state.
-            .background {
-                if isOn && !title.isEmpty {
-                    Capsule()
-                        .fill(AppColors.brand.opacity(colorScheme == .dark ? 0.32 : 0.18))
-                }
-            }
-            .contentShape(Rectangle())
-            .animation(AppAnimations.springStandard, value: isOn)
+            Image(systemName: symbol)
+                .font(AppTypography.iconMedium)
+                .fontWeight(isOn ? .semibold : .regular)
+                .symbolEffect(.bounce, value: symbol)
+                .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
+                .rotationEffect(spins ? .degrees(360) : .zero)
+                .animation(spins ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spins)
+                .frame(width: 44, height: 40)
+                .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
         .disabled(spins)
         .accessibilityLabel(label)
         .accessibilityValue(value ?? (isOn ? "On" : "Off"))
-    }
-    
-    private var themeIcon: String {
-        switch env.appTheme {
-        case .system: return "circle.lefthalf.filled"
-        case .dark: return "moon.fill"
-        case .light: return "sun.max.fill"
-        }
     }
     
     private func triggerHaptic() {

@@ -425,7 +425,9 @@ public struct FilterBarView<Actions: View>: View {
         if let acc = dataStore.accounts.first(where: { TradeDataStore.isSameAccountId($0.id, id) }) {
             return cleanName(acc)
         }
-        if dataStore.visibleAccounts.count == 1, let only = dataStore.visibleAccounts.first {
+        // With no account marked as displayed the page still shows every account's data.
+        let scope = dataStore.visibleAccounts.isEmpty ? dataStore.accounts : dataStore.visibleAccounts
+        if scope.count == 1, let only = scope.first {
             return cleanName(only)
         }
         return "All accounts"
