@@ -8,7 +8,6 @@ import SwiftUI
 public struct ShellHeaderView: View {
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
-    @ObservedObject private var realtime = SupabaseRealtimeService.shared
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var showPreTradeAnalysis: Bool = false
@@ -37,13 +36,7 @@ public struct ShellHeaderView: View {
     
     public var body: some View {
         VStack(spacing: 0) {
-            // The status word ("Live", "Linking") is never squeezed into "L...": the row is first tried
-            // with the full status pill and, when the page actions leave no room for it, with the
-            // status dot alone. The page title then yields its width.
-            ViewThatFits(in: .horizontal) {
-                headerRow(compactRealtime: false)
-                headerRow(compactRealtime: true)
-            }
+            headerRow
             
             // Row 2: Dynamic Sub-Bar Slot (Seamlessly inside the same frosted glass container)
             if hasSubBar {
@@ -122,8 +115,7 @@ public struct ShellHeaderView: View {
     }
     
     // MARK: - Title Row
-    // The same row layout serves both fits; only the status pill differs between them.
-    private func headerRow(compactRealtime: Bool) -> some View {
+    private var headerRow: some View {
         HStack(spacing: 10) {
             // Leading: App Brand Logo Button as Drawer Menu Trigger
             Button {
@@ -150,7 +142,7 @@ public struct ShellHeaderView: View {
             Spacer(minLength: 6)
             
             // Dynamic Trailing Actions by Page Purpose
-            trailingActionSlot(compactRealtime: compactRealtime)
+            trailingActionSlot
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 4)
@@ -307,11 +299,8 @@ public struct ShellHeaderView: View {
         env.selectedTab == .trades || env.selectedTab == .notebook || env.selectedTab == .missed || env.selectedTab == .journal
     }
     
-    private func trailingActionSlot(compactRealtime: Bool) -> some View {
+    private var trailingActionSlot: some View {
         HStack(spacing: 8) {
-            // Compact realtime connection status pill (tap to open Connections)
-            realtimeStatusPill(compact: compactRealtime)
-            
             // Optional Search Toggle Button for Searchable Screens
             if hasSearchCapability {
                 searchToggleButton
@@ -393,55 +382,6 @@ public struct ShellHeaderView: View {
     }
     
     // MARK: - Trailing Action Buttons
-    
-    /// `compact` keeps only the status dot for rows whose page actions leave no room for the word.
-    private func realtimeStatusPill(compact: Bool) -> some View {
-        let pillColor: Color = {
-            switch realtime.state {
-            case .connected: return AppColors.profit
-            case .connecting, .reconnecting: return AppColors.brand
-            case .disconnected: return AppColors.secondaryText
-            }
-        }()
-        let pillLabel: String = {
-            switch realtime.state {
-            case .connected: return "Live"
-            case .connecting, .reconnecting: return "Linking"
-            case .disconnected: return "Offline"
-            }
-        }()
-        return Button {
-            NativeHaptics.lightImpact()
-            env.settingsActiveSection = .connections
-            env.selectedTab = .settings
-        } label: {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(pillColor)
-                    .frame(width: 7, height: 7)
-                if !compact {
-                    // The word keeps its full width: the row switches to the dot instead of truncating it.
-                    Text(pillLabel)
-                        .font(AppTypography.captionMicro.weight(.semibold))
-                        .foregroundColor(pillColor)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
-            .padding(.horizontal, compact ? 10 : 8)
-            .frame(height: 28)
-            .background(pillColor.opacity(0.12))
-            .clipShape(Capsule())
-            .overlay(
-                Capsule().stroke(pillColor.opacity(0.28), lineWidth: 0.5)
-            )
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(ApplePressableButtonStyle())
-        .accessibilityLabel("Realtime status: \(pillLabel)")
-        .accessibilityHint("Opens Connection settings")
-    }
     
     private var notificationBellButton: some View {
         Button {

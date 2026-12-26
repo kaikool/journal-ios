@@ -440,7 +440,8 @@ public struct NavigationDrawerView: View {
                 label: "Theme: \(env.appTheme.rawValue), \(colorScheme == .dark ? "dark" : "light")",
                 value: nil
             ) {
-                env.toggleTheme()
+                // A quick switch between light and dark only; the system option lives in Settings.
+                env.setAppTheme(colorScheme == .dark ? .light : .dark)
                 refreshToken += 1
             }
         }
