@@ -28,6 +28,7 @@ public struct DailyJournalDetailView: View {
     @State internal var selectedTradeForDetail: Trade? = nil
     @State internal var autoSaveTask: Task<Void, Never>? = nil
     @State internal var hasPendingChanges: Bool = false
+    @State internal var didDeleteNote: Bool = false
 
     internal func makeDateFormatter(_ format: String, locale: Locale = Locale(identifier: "en_US_POSIX")) -> DateFormatter {
         let f = DateFormatter()
@@ -242,7 +243,11 @@ public struct DailyJournalDetailView: View {
             title: "Delete note for \(date)?",
             message: "This note will be permanently removed from your calendar and Supabase."
         ) {
+            autoSaveTask?.cancel()
+            autoSaveTask = nil
+            hasPendingChanges = false
             noteText = ""
+            didDeleteNote = true
             dataStore.deleteCalendarNote(for: date)
             saveStatusMessage = "Deleted"
         }
@@ -261,8 +266,13 @@ public struct DailyJournalDetailView: View {
         let saved = dataStore.getJournalDayNote(date: date)
         if !saved.isEmpty {
             noteText = saved
+            didDeleteNote = false
         } else if let cal = dataStore.calendarNotes[date] {
             noteText = cal.content
+            didDeleteNote = false
+        } else {
+            noteText = ""
+            didDeleteNote = true
         }
     }
     
@@ -285,10 +295,20 @@ public struct DailyJournalDetailView: View {
         
         let trimmed = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            dataStore.deleteCalendarNote(for: date)
-            saveStatusMessage = "Cleared"
+            if didDeleteNote {
+                return
+            }
+            let hasStoredNote = !dataStore.getJournalDayNote(date: date).isEmpty || dataStore.calendarNotes[date] != nil
+            if hasStoredNote {
+                dataStore.deleteCalendarNote(for: date)
+                saveStatusMessage = "Cleared"
+            } else if saveStatusMessage.isEmpty {
+                saveStatusMessage = "Cleared"
+            }
+            didDeleteNote = true
             return
         }
+        didDeleteNote = false
         dataStore.saveJournalDayNote(date: date, note: noteText)
         dataStore.saveToDisk(immediate: true)
         saveStatusMessage = "Saved"

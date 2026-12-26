@@ -14,8 +14,8 @@ extension TradeDataStore {
             missedTrades.append(trade)
         }
         saveToDisk()
-        Task {
-            if SupabaseService.shared.isConfigured {
+        if SupabaseService.shared.isConfigured {
+            RemoteWriteCoordinator.enqueue(key: "missed:\(trade.id)") {
                 do {
                     try await SupabaseService.shared.upsertMissedTrades([trade])
                 } catch {
@@ -28,16 +28,27 @@ extension TradeDataStore {
     public func deleteMissedTrade(id: String) {
         missedTrades.removeAll(where: { $0.id == id })
         pendingDeletedMissedTradeIds.insert(id)
+        deleteAttachments(ownerType: "missed", ownerIds: [id])
         saveToDisk(immediate: true)
-        Task {
-            if SupabaseService.shared.isConfigured {
-                do {
-                    try await SupabaseService.shared.deleteMissedTrade(id: id)
-                    pendingDeletedMissedTradeIds.remove(id)
-                    saveToDisk()
-                } catch {
-                    AppLogger.warning("Remote missed trade deletion deferred for \(id): \(error.localizedDescription)")
-                }
+
+        let service = SupabaseService.shared
+        if !service.isConfigured {
+            pendingDeletedMissedTradeIds.remove(id)
+            saveToDisk()
+            return
+        }
+        guard service.hasAuthenticatedSession else {
+            AppLogger.info("Remote missed trade deletion queued until Supabase sign-in for \(id).")
+            return
+        }
+        RemoteWriteCoordinator.enqueue(key: "missed:\(id)") { [weak self] in
+            guard let self else { return }
+            do {
+                try await SupabaseService.shared.deleteMissedTrade(id: id)
+                self.pendingDeletedMissedTradeIds.remove(id)
+                self.saveToDisk()
+            } catch {
+                AppLogger.warning("Remote missed trade deletion deferred for \(id): \(error.localizedDescription)")
             }
         }
     }
@@ -51,8 +62,8 @@ extension TradeDataStore {
             }
             saveToDisk()
             let updated = missedTrades[idx]
-            Task {
-                if SupabaseService.shared.isConfigured {
+            if SupabaseService.shared.isConfigured {
+                RemoteWriteCoordinator.enqueue(key: "missed:\(id)") {
                     do {
                         try await SupabaseService.shared.upsertMissedTrades([updated])
                     } catch {
@@ -226,11 +237,14 @@ extension TradeDataStore {
         if !modifiedTrades.isEmpty {
             SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
         }
-        Task {
-            do {
-                try await SupabaseService.shared.upsertPlaybooks(playbooks)
-            } catch {
-                AppLogger.warning("Supabase setDefaultPlaybook notice: \(error.localizedDescription)")
+        if SupabaseService.shared.isConfigured {
+            let payload = playbooks
+            RemoteWriteCoordinator.enqueue(key: "playbooks") {
+                do {
+                    try await SupabaseService.shared.upsertPlaybooks(payload)
+                } catch {
+                    AppLogger.warning("Supabase setDefaultPlaybook notice: \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -251,12 +265,14 @@ extension TradeDataStore {
         deletedPlaybookIds.remove(pb.id)
         saveToDisk(immediate: true)
         let payload = pb.isDefault ? playbooks : [pb]
-        Task {
-            do {
-                try await SupabaseService.shared.upsertPlaybooks(payload)
-                AppLogger.info("Successfully saved playbook '\(pb.title)' to Supabase")
-            } catch {
-                AppLogger.warning("Supabase savePlaybook notice: \(error.localizedDescription)")
+        if SupabaseService.shared.isConfigured {
+            RemoteWriteCoordinator.enqueue(key: "playbooks") {
+                do {
+                    try await SupabaseService.shared.upsertPlaybooks(payload)
+                    AppLogger.info("Successfully saved playbook '\(pb.title)' to Supabase")
+                } catch {
+                    AppLogger.warning("Supabase savePlaybook notice: \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -282,12 +298,14 @@ extension TradeDataStore {
         saveToDisk(immediate: true)
         let updated = playbooks[idx]
         let payload = defaultChanged ? playbooks : [updated]
-        Task {
-            do {
-                try await SupabaseService.shared.upsertPlaybooks(payload)
-                AppLogger.info("Successfully updated playbook '\(updated.title)' in Supabase")
-            } catch {
-                AppLogger.warning("Supabase updatePlaybook notice: \(error.localizedDescription)")
+        if SupabaseService.shared.isConfigured {
+            RemoteWriteCoordinator.enqueue(key: "playbooks") {
+                do {
+                    try await SupabaseService.shared.upsertPlaybooks(payload)
+                    AppLogger.info("Successfully updated playbook '\(updated.title)' in Supabase")
+                } catch {
+                    AppLogger.warning("Supabase updatePlaybook notice: \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -311,11 +329,23 @@ extension TradeDataStore {
         if tradesChanged {
             SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
         }
-        Task {
+
+        let service = SupabaseService.shared
+        if !service.isConfigured {
+            deletedPlaybookIds.remove(id)
+            saveToDisk()
+            return
+        }
+        guard service.hasAuthenticatedSession else {
+            AppLogger.info("Remote playbook deletion queued until Supabase sign-in for \(id).")
+            return
+        }
+        RemoteWriteCoordinator.enqueue(key: "playbooks") { [weak self] in
+            guard let self else { return }
             do {
                 try await SupabaseService.shared.deletePlaybook(id: id)
-                deletedPlaybookIds.remove(id)
-                saveToDisk()
+                self.deletedPlaybookIds.remove(id)
+                self.saveToDisk()
                 AppLogger.info("Successfully deleted playbook '\(id)' from Supabase")
             } catch {
                 AppLogger.warning("Supabase deletePlaybook notice: \(error.localizedDescription)")

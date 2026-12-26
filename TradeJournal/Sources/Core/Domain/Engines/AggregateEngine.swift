@@ -232,32 +232,25 @@ public enum AggregateEngine {
         }
     }
 
-    private static let monthFormatter: DateFormatter = {
+    private static func makeFormatter(_ format: String, timeZone: TimeZone) -> DateFormatter {
         let f = DateFormatter()
-        f.dateFormat = "yyyy-MM"
+        f.dateFormat = format
         f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = timeZone
         return f
-    }()
-
-    private static let dayFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX")
-        return f
-    }()
+    }
 
     public static func byMonth(trades: [Trade], timeZone: TimeZone = utcTimeZone) -> [BucketStats] {
-        monthFormatter.timeZone = timeZone
+        let formatter = makeFormatter("yyyy-MM", timeZone: timeZone)
         let closedTrades = trades.filter { $0.closedAt != nil }
         return group(trades: closedTrades) { trade in
             guard let closed = trade.closedAt else { return [] }
-            return [monthFormatter.string(from: closed)]
+            return [formatter.string(from: closed)]
         }.sorted { $0.key < $1.key }
     }
 
     public static func dayKeyOf(date: Date, timeZone: TimeZone = .current) -> String {
-        dayFormatter.timeZone = timeZone
-        return dayFormatter.string(from: date)
+        makeFormatter("yyyy-MM-dd", timeZone: timeZone).string(from: date)
     }
 
     public static func dayKeyOf(date: Date, timeZone: String) -> String {

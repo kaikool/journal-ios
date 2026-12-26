@@ -255,17 +255,21 @@ public enum FinancialMetricsEngine {
             let totalExitQty = trade.exits.reduce(Decimal.zero) { $0 + $1.quantity }
             let allocationBase = max(trade.quantity, totalExitQty)
             var matchedExitCount = 0
+            var hasAnyExitTimestamp = false
             for exit in trade.exits {
-                guard let execTime = executionTimes[exit.executionId],
-                      dateFormatter.string(from: execTime) == date else { continue }
+                guard let execTime = executionTimes[exit.executionId] else { continue }
+                hasAnyExitTimestamp = true
+                guard dateFormatter.string(from: execTime) == date else { continue }
                 let share = allocationBase > 0 ? (exit.quantity / allocationBase) : 0
                 let feeShare = trade.fees * share
                 let swapShare = trade.swapAmount * share
                 events.append((execTime, isoFormatter.string(from: execTime), exit.grossPnl - feeShare + swapShare))
                 matchedExitCount += 1
             }
-            // Legacy/imported trades can have exits without execution timestamps: fall back to close date
-            if matchedExitCount == 0, trade.status != .open, let closedAt = trade.closedAt,
+            // Legacy/imported trades whose exits all lack execution timestamps can fall back to the
+            // close date. If any exit carries a timestamp (even on another day), falling back to the
+            // full trade net P&L would double-count the already-attributed exits.
+            if matchedExitCount == 0, !hasAnyExitTimestamp, trade.status != .open, let closedAt = trade.closedAt,
                dateFormatter.string(from: closedAt) == date {
                 events.append((closedAt, isoFormatter.string(from: closedAt), trade.netPnl))
             }

@@ -269,48 +269,40 @@ extension TradeDataStore {
                 return t.symbol != "ACCOUNT" && t.status != .open && t.closedAt != nil &&
                        accountMatches(t.accountId, targetId)
             }
-            if !closedIndices.isEmpty {
-                let tradeNetSum = closedIndices.reduce(Decimal.zero) { $0 + currentTrades[$1].netPnl }
-                let expectedTradeNetMinor = NSDecimalNumber(decimal: tradeNetSum * 100).int64Value
-                if p.netPnlMinor != expectedTradeNetMinor {
-                    p.netPnlMinor = expectedTradeNetMinor
-                    changed = true
-                }
+            let tradeNetSum = closedIndices.reduce(Decimal.zero) { $0 + currentTrades[$1].netPnl }
+            let expectedTradeNetMinor = NSDecimalNumber(decimal: tradeNetSum * 100).int64Value
+            if p.netPnlMinor != expectedTradeNetMinor {
+                p.netPnlMinor = expectedTradeNetMinor
+                changed = true
+            }
 
-                var dailyMap: [String: Decimal] = [:]
-                for idx in closedIndices {
-                    let t = currentTrades[idx]
-                    let dk = dayFmt.string(from: t.closedAt ?? t.openedAt)
-                    dailyMap[dk, default: .zero] += t.netPnl
-                }
-                let td = dailyMap.count
-                let wd = dailyMap.values.filter { $0 > 0 }.count
-                if p.currentTradingDays == nil || (p.currentTradingDays == 0 && td > 0) {
-                    p.currentTradingDays = td
-                    changed = true
-                }
-                if p.winningDays == nil || (p.winningDays == 0 && wd > 0) {
-                    p.winningDays = wd
-                    changed = true
-                }
-                if p.totalTrades == nil || (p.totalTrades == 0 && !closedIndices.isEmpty) {
-                    p.totalTrades = closedIndices.count
-                    changed = true
-                }
-                if p.totalFeesMinor == nil {
-                    let feeSum = closedIndices.reduce(Decimal.zero) { $0 + currentTrades[$1].fees }
-                    p.totalFeesMinor = NSDecimalNumber(decimal: abs(feeSum) * 100).int64Value
-                    changed = true
-                }
-            } else {
-                if p.winningDays == nil {
-                    p.winningDays = 0
-                    changed = true
-                }
-                if p.currentTradingDays == nil {
-                    p.currentTradingDays = 0
-                    changed = true
-                }
+            var dailyMap: [String: Decimal] = [:]
+            for idx in closedIndices {
+                let t = currentTrades[idx]
+                let dk = dayFmt.string(from: t.closedAt ?? t.openedAt)
+                dailyMap[dk, default: .zero] += t.netPnl
+            }
+            let expectedTradingDays = dailyMap.count
+            let expectedWinningDays = dailyMap.values.filter { $0 > 0 }.count
+            let expectedTotalTrades = closedIndices.count
+            let feeSum = closedIndices.reduce(Decimal.zero) { $0 + currentTrades[$1].fees }
+            let expectedTotalFeesMinor = NSDecimalNumber(decimal: abs(feeSum) * 100).int64Value
+
+            if p.currentTradingDays != expectedTradingDays {
+                p.currentTradingDays = expectedTradingDays
+                changed = true
+            }
+            if p.winningDays != expectedWinningDays {
+                p.winningDays = expectedWinningDays
+                changed = true
+            }
+            if p.totalTrades != expectedTotalTrades {
+                p.totalTrades = expectedTotalTrades
+                changed = true
+            }
+            if p.totalFeesMinor != expectedTotalFeesMinor {
+                p.totalFeesMinor = expectedTotalFeesMinor
+                changed = true
             }
             if changed {
                 localProps[i] = p

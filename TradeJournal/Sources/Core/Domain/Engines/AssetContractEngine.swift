@@ -89,10 +89,26 @@ public enum AssetContractEngine {
         "USD", "EUR", "GBP", "JPY", "AUD", "NZD", "CAD", "CHF", "VND"
     ]
     
-    /// Only BTC for crypto
+    /// Known crypto base assets used to recognise crypto symbols such as `ETHUSD` or `XLMUSDT`.
     public static let cryptoCodes: Set<String> = [
-        "BTC"
+        "BTC", "ETH", "XLM", "TRX", "XRP", "SOL", "ADA", "DOGE", "LTC", "BNB",
+        "DOT", "LINK", "AVAX", "MATIC", "ATOM", "UNI", "BCH", "ETC", "XMR", "FIL",
+        "NEAR", "APT", "ARB", "OP", "SUI", "TON", "SHIB", "PEPE", "AAVE", "ALGO",
+        "VET", "ICP", "HBAR", "EOS", "ZEC", "DASH", "MKR", "LDO", "GRT", "SAND",
+        "MANA", "AXS", "FTM", "RUNE", "INJ", "STX", "IMX", "CRO", "OKB", "KCS"
     ]
+
+    /// Quote currencies recognised for crypto pairs, ordered longest-first so `BTCUSDT` is
+    /// parsed as BTC/USDT rather than BTC/USD. Fiat quotes are included for pairs like `BTCEUR`.
+    private static let cryptoQuoteCodes: [String] = [
+        "USDT", "USDC", "BUSD", "FDUSD", "TUSD", "DAI", "USD", "BTC", "ETH", "EUR",
+        "GBP", "JPY", "AUD", "CAD", "CHF"
+    ]
+
+    private static let cryptoCodesByLength: [String] = cryptoCodes.sorted {
+        if $0.count != $1.count { return $0.count > $1.count }
+        return $0 < $1
+    }
     
     private static let indexCodes: [String] = [
         "US30", "DJ30", "DJI", "NAS100", "USTEC", "NDX", "NQ", "SPX500", "US500",
@@ -276,12 +292,28 @@ public enum AssetContractEngine {
     }
     
     private static func cryptoSpec(for clean: String) -> SymbolSpec? {
-        let chars = Array(clean)
-        // BTC, ETH or other standard crypto
-        if chars.count >= 3 {
-            let base = String(chars.prefix(3))
-            if cryptoCodes.contains(base) {
-                let quote = chars.count >= 6 ? String(chars[3..<6]) : "USD"
+        // Exact base symbols (e.g. BTC) default to a USD quote.
+        if cryptoCodes.contains(clean) {
+            return SymbolSpec(
+                assetCategory: .crypto,
+                baseCurrency: clean,
+                quoteCurrency: "USD",
+                contractSize: 1,
+                pipSize: pipHundredth,
+                defaultDecimals: 2,
+                cleanSymbol: clean,
+                pricePlaceholder: "65000.00",
+                lotDescription: "1 coin per unit"
+            )
+        }
+
+        // Match a known crypto base followed by a known quote currency. Checking the longest
+        // bases first handles both three-letter codes (ETH, XLM, TRX) and longer ones (DOGE).
+        for base in cryptoCodesByLength where clean.hasPrefix(base) {
+            let remainder = String(clean.dropFirst(base.count))
+            guard !remainder.isEmpty else { continue }
+            for quote in cryptoQuoteCodes where remainder.hasPrefix(quote) {
+                let canonical = base + quote
                 return SymbolSpec(
                     assetCategory: .crypto,
                     baseCurrency: base,
@@ -289,17 +321,23 @@ public enum AssetContractEngine {
                     contractSize: 1,
                     pipSize: pipHundredth,
                     defaultDecimals: 2,
-                    cleanSymbol: clean,
+                    cleanSymbol: canonical,
                     pricePlaceholder: "65000.00",
                     lotDescription: "1 coin per unit"
                 )
             }
         }
-        if clean.hasSuffix("USDT") {
+
+        // Preserve support for broker symbols that only use an explicit stablecoin suffix
+        // (e.g. an unlisted base ticker like `PEPE2USDT`).
+        let stablecoinQuotes = ["USDT", "USDC", "BUSD", "FDUSD", "TUSD", "DAI"]
+        for quote in stablecoinQuotes where clean.hasSuffix(quote) {
+            let base = String(clean.dropLast(quote.count))
+            guard !base.isEmpty else { continue }
             return SymbolSpec(
                 assetCategory: .crypto,
-                baseCurrency: String(clean.prefix(clean.count - 4)),
-                quoteCurrency: "USDT",
+                baseCurrency: base,
+                quoteCurrency: quote,
                 contractSize: 1,
                 pipSize: pipHundredth,
                 defaultDecimals: 2,

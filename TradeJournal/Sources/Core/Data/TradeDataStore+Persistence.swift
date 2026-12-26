@@ -5,26 +5,75 @@ import UIKit
 #endif
 
 /// Serializes disk writes so an older snapshot can never overwrite a newer one.
+/// Generation tracking is scoped per store instance so independent stores never skip each other's saves.
 private actor StoreDiskWriter {
     static let shared = StoreDiskWriter()
-    private var latestGeneration: UInt64 = 0
+    private var latestGenerationByStore: [UUID: UInt64] = [:]
 
     func enqueue(
+        storeId: UUID,
         generation: UInt64,
         store: TradeDataStore.PersistedStore,
         primaryUrl: URL,
         backupUrl: URL,
         onFinish: @escaping @Sendable () -> Void
     ) {
+        let latestGeneration = latestGenerationByStore[storeId] ?? 0
         guard generation >= latestGeneration else {
             onFinish()
             return
         }
-        latestGeneration = generation
+        latestGenerationByStore[storeId] = generation
         TradeDataStore.writeStoreToDisk(store, primaryUrl: primaryUrl, backupUrl: backupUrl)
         onFinish()
     }
 }
+
+#if os(iOS)
+/// Thread-safe holder for a UIKit background task identifier. It can be captured immutably by
+/// detached save closures while guaranteeing `endBackgroundTask` runs on the main actor.
+private final class BackgroundSaveTaskHandle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taskId: UIBackgroundTaskIdentifier = .invalid
+    private var didEnd = false
+
+    private func finish(_ id: UIBackgroundTaskIdentifier) {
+        guard id != .invalid else { return }
+        Task { @MainActor in
+            UIApplication.shared.endBackgroundTask(id)
+        }
+    }
+
+    func set(_ id: UIBackgroundTaskIdentifier) {
+        lock.lock()
+        if didEnd {
+            lock.unlock()
+            finish(id)
+            return
+        }
+        taskId = id
+        lock.unlock()
+    }
+
+    func end() {
+        lock.lock()
+        guard !didEnd else {
+            lock.unlock()
+            return
+        }
+        didEnd = true
+        let id = taskId
+        taskId = .invalid
+        lock.unlock()
+        finish(id)
+    }
+
+    /// Ends the background task from UIKit's expiration handler, hopping the UIKit call to the main actor.
+    func endFromExpirationHandler() {
+        end()
+    }
+}
+#endif
 
 extension TradeDataStore {
     // MARK: - Local Persistence
@@ -118,6 +167,7 @@ extension TradeDataStore {
     /// High-performance asynchronous persistence.
     /// NEVER blocks the main runloop with synchronous JSON serialization or disk writes.
     public func saveToDisk(immediate: Bool = false) {
+        guard persistenceEnabled else { return }
         guard isLoaded else {
             AppLogger.warning("Skipping saveToDisk because store is not yet loaded.")
             return
@@ -144,37 +194,35 @@ extension TradeDataStore {
     /// Snapshots in-memory state and offloads JSON encoding and atomic disk I/O to a background thread.
     /// Uses iOS background task protection when triggered during app suspension.
     public func performSaveToDiskAsync(isBackgroundTrigger: Bool = false) {
-        guard isLoaded, !persistenceRecoveryFailed else { return }
+        guard persistenceEnabled, isLoaded, !persistenceRecoveryFailed else { return }
         let store = snapshotStore()
         let primaryUrl = persistenceUrl
         let backupUrl = backupPersistenceUrl
         
         #if os(iOS)
-        var backgroundTaskId = UIBackgroundTaskIdentifier.invalid
+        let backgroundTaskHandle = BackgroundSaveTaskHandle()
         if isBackgroundTrigger || UIApplication.shared.applicationState == .background {
-            backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "SaveTradeJournalStore") {
-                if backgroundTaskId != .invalid {
-                    UIApplication.shared.endBackgroundTask(backgroundTaskId)
-                    backgroundTaskId = .invalid
-                }
+            let taskId = UIApplication.shared.beginBackgroundTask(withName: "SaveTradeJournalStore") {
+                backgroundTaskHandle.endFromExpirationHandler()
             }
+            backgroundTaskHandle.set(taskId)
         }
         #endif
         
         saveGeneration &+= 1
         let generation = saveGeneration
+        let storeId = self.storeId
 
         Task.detached(priority: .utility) {
             await StoreDiskWriter.shared.enqueue(
+                storeId: storeId,
                 generation: generation,
                 store: store,
                 primaryUrl: primaryUrl,
                 backupUrl: backupUrl
             ) {
                 #if os(iOS)
-                if backgroundTaskId != .invalid {
-                    UIApplication.shared.endBackgroundTask(backgroundTaskId)
-                }
+                backgroundTaskHandle.end()
                 #endif
             }
         }
@@ -234,6 +282,10 @@ extension TradeDataStore {
     
     /// Asynchronously hydrates the store from disk on a background thread without freezing the main runloop
     public func loadFromDiskAsync() {
+        guard persistenceEnabled else {
+            isLoaded = true
+            return
+        }
         guard !isLoaded, hydrationTask == nil else { return }
         
         let url = persistenceUrl
@@ -261,6 +313,10 @@ extension TradeDataStore {
     }
     
     public func loadFromDiskSync() {
+        guard persistenceEnabled else {
+            isLoaded = true
+            return
+        }
         if let result = Self.decodeStoreFromDisk(primaryUrl: persistenceUrl, backupUrl: backupPersistenceUrl) {
             applyLoadedStore(result.store, executionHashes: result.hashes)
         } else if FileManager.default.fileExists(atPath: persistenceUrl.path) || FileManager.default.fileExists(atPath: backupPersistenceUrl.path) {

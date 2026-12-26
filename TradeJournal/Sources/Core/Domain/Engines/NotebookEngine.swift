@@ -132,7 +132,7 @@ public enum NotebookEngine {
         folders: [NotebookFolder],
         notes: [NotebookNote]
     ) throws -> (folders: [NotebookFolder], notes: [NotebookNote]) {
-        if id == systemFolderAll || id == systemFolderMyNotes {
+        if id == systemFolderAll || id == systemFolderMyNotes || id == systemFolderTradeNotes {
             throw NotebookError.cannotDeleteSystemFolder
         }
         

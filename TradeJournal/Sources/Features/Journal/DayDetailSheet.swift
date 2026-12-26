@@ -35,6 +35,7 @@ public struct DayDetailSheet: View {
     @State private var showDeleteNoteAlert: Bool = false
     @State private var saveStatus: String = ""
     @State private var showFullJournal: Bool = false
+    @State private var didDeleteNote: Bool = false
     
     public init(
         dateKey: String,
@@ -123,6 +124,7 @@ public struct DayDetailSheet: View {
             ) {
                 noteContent = ""
                 rating = 0
+                didDeleteNote = true
                 TradeDataStore.shared.deleteCalendarNote(for: dateKey)
                 saveStatus = "Deleted"
             }
@@ -335,12 +337,19 @@ public struct DayDetailSheet: View {
     }
     
     private func reloadNote() {
-        let saved = TradeDataStore.shared.getJournalDayNote(date: dateKey)
+        let store = TradeDataStore.shared
+        let saved = store.getJournalDayNote(date: dateKey)
         if !saved.isEmpty {
             noteContent = saved
-        } else if let cal = TradeDataStore.shared.calendarNotes[dateKey] {
+            didDeleteNote = false
+        } else if let cal = store.calendarNotes[dateKey] {
             noteContent = cal.content
             rating = cal.rating ?? 0
+            didDeleteNote = false
+        } else {
+            noteContent = ""
+            rating = 0
+            didDeleteNote = true
         }
     }
     
@@ -365,10 +374,19 @@ public struct DayDetailSheet: View {
     private func save() {
         let trimmed = noteContent.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty && rating == 0 {
-            TradeDataStore.shared.deleteCalendarNote(for: dateKey)
+            if didDeleteNote {
+                return
+            }
+            let store = TradeDataStore.shared
+            let hasStoredNote = !store.getJournalDayNote(date: dateKey).isEmpty || store.calendarNotes[dateKey] != nil
+            if hasStoredNote {
+                store.deleteCalendarNote(for: dateKey)
+            }
+            didDeleteNote = true
             saveStatus = "Deleted"
             return
         }
+        didDeleteNote = false
         var updated = note
         updated.content = noteContent
         updated.rating = rating > 0 ? rating : nil

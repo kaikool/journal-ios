@@ -56,12 +56,18 @@ extension TradeDataStore {
                 }
                 if let idx = propAccounts.firstIndex(where: { $0.id == rAcc.id || $0.id.isEquivalentAccountId(to: rAcc.id) }) {
                     let local = propAccounts[idx]
-                    if local.firm == "The5ers" {
-                        var merged = local
-                        merged.revision = max(local.revision, rAcc.revision)
+                    if rAcc.revision > local.revision {
+                        var merged = rAcc
+                        if merged.journalAccountId == nil || merged.journalAccountId?.isEmpty == true {
+                            merged.journalAccountId = local.journalAccountId
+                        }
                         propAccounts[idx] = merged
-                    } else if rAcc.revision >= local.revision {
-                        propAccounts[idx] = rAcc
+                    } else if rAcc.revision == local.revision && local.firm != "The5ers" {
+                        var merged = rAcc
+                        if merged.journalAccountId == nil || merged.journalAccountId?.isEmpty == true {
+                            merged.journalAccountId = local.journalAccountId
+                        }
+                        propAccounts[idx] = merged
                     }
                 } else {
                     propAccounts.append(rAcc)
@@ -75,7 +81,7 @@ extension TradeDataStore {
                     if !validAccIds.contains(jId) {
                         if let matched = accounts.first(where: { $0.id.isEquivalentAccountId(to: jId) }) {
                             propAccounts[idx].journalAccountId = matched.id
-                        } else {
+                        } else if ctx.accountsSynced && (pendingDeletedAccountIds.contains(jId) || pendingDeletedAccountIds.contains(where: { $0.isEquivalentAccountId(to: jId) })) {
                             propAccounts[idx].journalAccountId = nil
                         }
                     }

@@ -40,6 +40,7 @@ extension SupabaseService {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue(mime, forHTTPHeaderField: "Content-Type")
+        request.setValue("true", forHTTPHeaderField: "x-upsert")
         request.setValue(supabaseAnonKey, forHTTPHeaderField: "apikey")
         request.httpBody = data
         // performRequest refreshes the session and attaches only the user access token as Bearer.
@@ -58,6 +59,7 @@ extension SupabaseService {
         request.setValue(supabaseAnonKey, forHTTPHeaderField: "apikey")
         // performRequest refreshes the session and attaches only the user access token as Bearer.
         let (respData, response) = try await performRequest(request)
+        if (response as? HTTPURLResponse)?.statusCode == 404 { return }
         try validateResponse(response, data: respData, endpoint: "storage/delete")
     }
 }

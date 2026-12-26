@@ -138,71 +138,147 @@ public enum StandardCSVImporter {
         return nil
     }
     
-    /// Parses localized numbers, currency symbols, and accounting negative formats (e.g. ($100)).
-    /// Handles both `1,234.56` (US) and `1.234,56` / `1,5` (European) without turning `1,5` into `15`.
+    private static func applyDecimalExponent(_ normalized: String, exponent: Int) -> String? {
+        guard exponent != 0 else {
+            var value = normalized
+            if value.hasPrefix(".") { value = "0" + value }
+            if value.hasSuffix(".") { value = String(value.dropLast()) }
+            return value
+        }
+        let parts = normalized.split(separator: ".", omittingEmptySubsequences: false)
+        let integerPart = parts.first.map(String.init) ?? ""
+        let fractionPart = parts.count > 1 ? String(parts[1]) : ""
+        let digits = integerPart + fractionPart
+        guard digits.contains(where: { $0.isNumber }) else { return nil }
+        let decimalPosition = integerPart.count + exponent
+        if decimalPosition <= 0 {
+            let zeros = String(repeating: "0", count: -decimalPosition)
+            return "0." + zeros + digits
+        }
+        if decimalPosition >= digits.count {
+            let zeros = String(repeating: "0", count: decimalPosition - digits.count)
+            return digits + zeros
+        }
+        let splitIndex = digits.index(digits.startIndex, offsetBy: decimalPosition)
+        return String(digits[..<splitIndex]) + "." + String(digits[splitIndex...])
+    }
+
+    /// Parses localized numbers, currency symbols, signs, scientific notation, and accounting
+    /// negative formats (e.g. ($100), $-3.50, 1e-5). Handles both `1,234.56` (US) and
+    /// `1.234,56` / `1,5` (European) without turning `1,5` into `15`.
     /// When `decimalSeparator` (or a locale hint) is supplied, ambiguous single separators follow it.
     private static func parseDecimal(_ string: String, decimalSeparator: Character? = nil) -> Decimal? {
         var clean = string.trimmingCharacters(in: .whitespacesAndNewlines)
         clean = clean.replacingOccurrences(of: "\u{00A0}", with: "")
         clean = clean.replacingOccurrences(of: " ", with: "")
-        
+        guard !clean.isEmpty else { return nil }
+
         var negative = false
         if clean.hasPrefix("(") && clean.hasSuffix(")") {
             negative = true
             clean = String(clean.dropFirst().dropLast())
         }
-        if clean.contains("-") {
+
+        // Only characters before the numeric mantissa can carry the sign; a minus in the
+        // scientific exponent (`1e-5`) must not make the whole value negative.
+        guard let firstDigit = clean.firstIndex(where: { $0.isNumber }) else { return nil }
+        let prefix = clean[..<firstDigit]
+        if prefix.contains("-") {
             negative = true
         }
 
-        clean = String(clean.filter { $0.isNumber || $0 == "." || $0 == "," })
-        guard !clean.isEmpty else { return nil }
+        var mantissa = ""
+        if firstDigit > clean.startIndex {
+            let leading = clean[clean.index(before: firstDigit)]
+            if leading == "." || leading == "," {
+                mantissa.append(leading)
+            }
+        }
+        var index = firstDigit
+        while index < clean.endIndex {
+            let ch = clean[index]
+            if ch.isNumber || ch == "." || ch == "," {
+                mantissa.append(ch)
+                index = clean.index(after: index)
+            } else {
+                break
+            }
+        }
+        guard !mantissa.isEmpty else { return nil }
 
-        let dotCount = clean.filter { $0 == "." }.count
-        let commaCount = clean.filter { $0 == "," }.count
-        var normalized = clean
+        var exponent = 0
+        if index < clean.endIndex {
+            let marker = clean[index]
+            if marker == "e" || marker == "E" {
+                var expIndex = clean.index(after: index)
+                var expSign = 1
+                if expIndex < clean.endIndex {
+                    let signChar = clean[expIndex]
+                    if signChar == "-" {
+                        expSign = -1
+                        expIndex = clean.index(after: expIndex)
+                    } else if signChar == "+" {
+                        expIndex = clean.index(after: expIndex)
+                    }
+                }
+                var expDigits = ""
+                while expIndex < clean.endIndex, clean[expIndex].isNumber {
+                    expDigits.append(clean[expIndex])
+                    expIndex = clean.index(after: expIndex)
+                }
+                if !expDigits.isEmpty {
+                    guard let parsedExponent = Int(expDigits), parsedExponent <= 1000 else { return nil }
+                    exponent = expSign * parsedExponent
+                }
+            }
+        }
+
+        let dotCount = mantissa.filter { $0 == "." }.count
+        let commaCount = mantissa.filter { $0 == "," }.count
+        var normalized = mantissa
 
         if dotCount > 0 && commaCount > 0 {
             // Both separators present: the last one is the decimal separator.
-            let lastDot = clean.lastIndex(of: ".")!
-            let lastComma = clean.lastIndex(of: ",")!
+            let lastDot = mantissa.lastIndex(of: ".")!
+            let lastComma = mantissa.lastIndex(of: ",")!
             if lastComma > lastDot {
                 // 1.234,56 -> 1234.56
-                normalized = clean.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
+                normalized = mantissa.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
             } else {
                 // 1,234.56 -> 1234.56
-                normalized = clean.replacingOccurrences(of: ",", with: "")
+                normalized = mantissa.replacingOccurrences(of: ",", with: "")
             }
         } else if commaCount == 1 && dotCount == 0 {
-            let parts = clean.split(separator: ",", omittingEmptySubsequences: false)
+            let parts = mantissa.split(separator: ",", omittingEmptySubsequences: false)
             let integerPart = parts.first.map(String.init) ?? ""
             let fractionPart = parts.count > 1 ? String(parts[1]) : ""
             if decimalSeparator == "," {
                 // A comma-decimal locale treats 1,234 as 1.234, even with three decimals.
-                normalized = clean.replacingOccurrences(of: ",", with: ".")
+                normalized = mantissa.replacingOccurrences(of: ",", with: ".")
             } else if fractionPart.count == 3 && !integerPart.isEmpty && integerPart != "0" {
                 // No hint (or dot locale): 1,234 is conventionally a thousands group.
-                normalized = clean.replacingOccurrences(of: ",", with: "")
+                normalized = mantissa.replacingOccurrences(of: ",", with: "")
             } else {
-                normalized = clean.replacingOccurrences(of: ",", with: ".")
+                normalized = mantissa.replacingOccurrences(of: ",", with: ".")
             }
         } else if commaCount > 1 {
-            normalized = clean.replacingOccurrences(of: ",", with: "")
+            normalized = mantissa.replacingOccurrences(of: ",", with: "")
         } else if dotCount == 1 && commaCount == 0 {
             if decimalSeparator == "," {
-                let parts = clean.split(separator: ".", omittingEmptySubsequences: false)
+                let parts = mantissa.split(separator: ".", omittingEmptySubsequences: false)
                 let integerPart = parts.first.map(String.init) ?? ""
                 let fractionPart = parts.count > 1 ? String(parts[1]) : ""
                 if fractionPart.count == 3 && !integerPart.isEmpty && integerPart != "0" {
                     // Comma-decimal locale treats 1.234 as a thousands group.
-                    normalized = clean.replacingOccurrences(of: ".", with: "")
+                    normalized = mantissa.replacingOccurrences(of: ".", with: "")
                 }
             }
         } else if dotCount > 1 {
-            normalized = clean.replacingOccurrences(of: ".", with: "")
+            normalized = mantissa.replacingOccurrences(of: ".", with: "")
         }
-        
-        guard let value = Decimal(string: normalized, locale: Locale(identifier: "en_US_POSIX")) else {
+
+        guard let shifted = applyDecimalExponent(normalized, exponent: exponent),
+              let value = Decimal(string: shifted, locale: Locale(identifier: "en_US_POSIX")) else {
             return nil
         }
         return negative ? -value : value
@@ -288,6 +364,8 @@ public enum StandardCSVImporter {
         var problems: [ImportRowProblem] = []
         var duplicateCount = 0
         var batchHashes = Set<String>()
+        var rowOccurrenceCounts: [String: Int] = [:]
+        var consumedExistingHashes = Set<String>()
         
         let legacyTz = legacyTimeZone ?? timeZone
         let legacyDiffers = legacyTz != timeZone
@@ -326,14 +404,42 @@ public enum StandardCSVImporter {
             }
             
             // Commission is a cost: broker statements list it as a positive or negative amount.
+            // Blank or dash-only cells are valid "no fee" entries; malformed non-blank values are
+            // reported instead of silently becoming zero.
             var fee: Decimal = 0
+            var invalidFeeOrRebate = false
             if let fIdx = feeIdx, fIdx < row.count {
-                fee = abs(parseDecimal(row[fIdx], decimalSeparator: decimalHint) ?? 0)
+                let rawFee = row[fIdx].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rawFee.isEmpty && rawFee != "-" && rawFee != "--" && rawFee != "—" {
+                    if let parsedFee = parseDecimal(rawFee, decimalSeparator: decimalHint) {
+                        fee = abs(parsedFee)
+                    } else {
+                        problems.append(ImportRowProblem(
+                            lineNumber: lineNum,
+                            symbol: symbol,
+                            reason: "Commission/fee must be a valid number (parsed: '\(rawFee)')."
+                        ))
+                        invalidFeeOrRebate = true
+                    }
+                }
             }
             // A rebate is a credit and therefore reduces the total cost.
             if let rIdx = rebateIdx, rIdx < row.count {
-                fee -= abs(parseDecimal(row[rIdx], decimalSeparator: decimalHint) ?? 0)
+                let rawRebate = row[rIdx].trimmingCharacters(in: .whitespacesAndNewlines)
+                if !rawRebate.isEmpty && rawRebate != "-" && rawRebate != "--" && rawRebate != "—" {
+                    if let parsedRebate = parseDecimal(rawRebate, decimalSeparator: decimalHint) {
+                        fee -= abs(parsedRebate)
+                    } else {
+                        problems.append(ImportRowProblem(
+                            lineNumber: lineNum,
+                            symbol: symbol,
+                            reason: "Rebate/fee must be a valid number (parsed: '\(rawRebate)')."
+                        ))
+                        invalidFeeOrRebate = true
+                    }
+                }
             }
+            if invalidFeeOrRebate { continue }
             
             // Swap / overnight interest: negative = cost charged, positive = credit received.
             let swap: Decimal?
@@ -366,18 +472,27 @@ public enum StandardCSVImporter {
             let canonical = AssetContractEngine.canonicalSymbol(symbol)
             let rawTimeKey = dateStr.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
             let legacyBaseHash = "\(accountId)|\(canonical)|\(side.rawValue)|\(quantity)|\(price)|\(rawTimeKey)"
-            // Extend the signature with fee/swap and a broker ticket (or row sequence fallback) so
-            // same-second partial fills with different fees/tickets/rows no longer collapse.
+            // Extend the signature with fee/swap and a broker ticket. When no ticket is present,
+            // use a per-content occurrence index instead of the physical row number so the hash
+            // is stable when headers/footers are added or rows are reordered, while still keeping
+            // same-second partial fills distinct.
             let ticketValue: String
             if let tIdx = ticketIdx, tIdx < row.count {
                 ticketValue = row[tIdx].trimmingCharacters(in: .whitespacesAndNewlines)
             } else {
                 ticketValue = ""
             }
-            let rowDiscriminator = ticketValue.isEmpty ? "row:\(lineNum)" : "ticket:\(ticketValue)"
             let feeKey = JournalIds.toPrecision12(fee)
             let swapKey = JournalIds.toPrecision12(swap ?? 0)
-            let hash = "\(legacyBaseHash)|fee:\(feeKey)|swap:\(swapKey)|\(rowDiscriminator)"
+            let rowContentKey = "\(legacyBaseHash)|fee:\(feeKey)|swap:\(swapKey)"
+            let hash: String
+            if ticketValue.isEmpty {
+                let occurrence = rowOccurrenceCounts[rowContentKey, default: 0]
+                rowOccurrenceCounts[rowContentKey] = occurrence + 1
+                hash = "\(rowContentKey)|content:\(occurrence)"
+            } else {
+                hash = "\(rowContentKey)|ticket:\(ticketValue)"
+            }
             
             // Legacy hashes (raw symbol / old signature + legacy timezone) so statements imported by
             // older builds are still detected as duplicates instead of being imported twice.
@@ -388,12 +503,31 @@ public enum StandardCSVImporter {
                 legacyHashes.append("\(accountId)|\(canonical)|\(side.rawValue)|\(quantity)|\(price)|\(legacyIso)")
             }
             
-            // Old base signatures are only matched against existing imports, never against the
-            // current batch, otherwise same-second partial fills within one CSV would collapse.
-            let isDuplicate = existingHashes.contains(hash)
-                || batchHashes.contains(hash)
-                || existingHashes.contains(legacyBaseHash)
-                || legacyHashes.contains(where: { existingHashes.contains($0) })
+            // Old signatures are only matched against existing imports, never against the current
+            // batch, otherwise same-second partial fills within one CSV would collapse. Each legacy
+            // signature can deduplicate at most one row in this preview, so one old fill cannot hide
+            // multiple new same-second partial fills.
+            var isDuplicate = existingHashes.contains(hash) || batchHashes.contains(hash)
+            if !isDuplicate {
+                let legacyRowPrefix = rowContentKey + "|row:"
+                let legacyRowMatch = existingHashes.first { candidate in
+                    guard !consumedExistingHashes.contains(candidate), candidate.hasPrefix(legacyRowPrefix) else {
+                        return false
+                    }
+                    let suffix = candidate.dropFirst(legacyRowPrefix.count)
+                    return !suffix.isEmpty && suffix.allSatisfy { $0.isNumber }
+                }
+                let legacyTimezoneMatch = legacyHashes.first { candidate in
+                    existingHashes.contains(candidate) && !consumedExistingHashes.contains(candidate)
+                }
+                let legacyBaseMatch: String? = (existingHashes.contains(legacyBaseHash) && !consumedExistingHashes.contains(legacyBaseHash))
+                    ? legacyBaseHash
+                    : nil
+                if let matched = legacyRowMatch ?? legacyTimezoneMatch ?? legacyBaseMatch {
+                    consumedExistingHashes.insert(matched)
+                    isDuplicate = true
+                }
+            }
             if isDuplicate {
                 duplicateCount += 1
                 continue

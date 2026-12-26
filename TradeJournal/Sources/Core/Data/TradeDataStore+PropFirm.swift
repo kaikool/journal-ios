@@ -32,6 +32,8 @@ extension TradeDataStore {
             propAudits.append(audit)
         }
         saveToDisk()
+        refreshActiveAccountCache()
+        invalidatePerformanceCaches()
         SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
     }
     
@@ -52,6 +54,8 @@ extension TradeDataStore {
         )
         propAudits.append(audit)
         saveToDisk()
+        refreshActiveAccountCache()
+        invalidatePerformanceCaches()
         SyncManager.shared.scheduleBackgroundCloudBackup(delaySeconds: 5)
     }
     
@@ -87,32 +91,57 @@ extension TradeDataStore {
     }
     
     public func deletePropAccount(id: String) {
+        let matchingPropIds = Set(propAccounts.filter { $0.id == id || $0.id.isEquivalentAccountId(to: id) }.map(\.id))
+        let allAccountIds = matchingPropIds.union([id])
         let entryIds = Set(propEntries.filter { entry in
-            entry.accountId.map { $0 == id || $0.isEquivalentAccountId(to: id) } ?? false
+            guard let accountId = entry.accountId else { return false }
+            return allAccountIds.contains { $0 == accountId || $0.isEquivalentAccountId(to: accountId) }
         }.map { $0.id })
         propAccounts.removeAll { $0.id == id || $0.id.isEquivalentAccountId(to: id) }
         propEntries.removeAll { entryIds.contains($0.id) }
         propReceipts.removeAll { entryIds.contains($0.payoutId) }
-        pendingDeletedPropAccountIds.insert(id)
+        pendingDeletedPropAccountIds.formUnion(allAccountIds)
         pendingDeletedPropEntryIds.formUnion(entryIds)
+        deleteAttachments(ownerType: "prop-account", ownerIds: allAccountIds)
+        deleteAttachments(ownerType: "prop-entry", ownerIds: entryIds)
         saveToDisk(immediate: true)
-        Task {
-            for entryId in entryIds {
+        refreshActiveAccountCache()
+        invalidatePerformanceCaches()
+
+        let service = SupabaseService.shared
+        if !service.isConfigured {
+            pendingDeletedPropAccountIds.subtract(allAccountIds)
+            pendingDeletedPropEntryIds.subtract(entryIds)
+            saveToDisk()
+            return
+        }
+        guard service.hasAuthenticatedSession else {
+            AppLogger.info("Remote prop account deletion queued until Supabase sign-in for \(id).")
+            return
+        }
+        for entryId in entryIds {
+            RemoteWriteCoordinator.enqueue(key: "prop-entry:\(entryId)") { [weak self] in
+                guard let self else { return }
                 do {
                     try await SupabaseService.shared.deletePropEntry(id: entryId)
-                    pendingDeletedPropEntryIds.remove(entryId)
+                    self.pendingDeletedPropEntryIds.remove(entryId)
+                    self.saveToDisk()
                 } catch {
                     AppLogger.warning("Remote prop entry deletion deferred for \(entryId): \(error.localizedDescription)")
                 }
             }
-            do {
-                try await SupabaseService.shared.deletePropAccount(id: id)
-                pendingDeletedPropAccountIds.remove(id)
-                saveToDisk()
-            } catch {
-                AppLogger.warning("Remote prop account deletion deferred for \(id): \(error.localizedDescription)")
+        }
+        for propId in allAccountIds {
+            RemoteWriteCoordinator.enqueue(key: "prop-account:\(propId)") { [weak self] in
+                guard let self else { return }
+                do {
+                    try await SupabaseService.shared.deletePropAccount(id: propId)
+                    self.pendingDeletedPropAccountIds.remove(propId)
+                    self.saveToDisk()
+                } catch {
+                    AppLogger.warning("Remote prop account deletion deferred for \(propId): \(error.localizedDescription)")
+                }
             }
-            saveToDisk()
         }
     }
 
@@ -120,12 +149,26 @@ extension TradeDataStore {
         propEntries.removeAll { $0.id == id }
         propReceipts.removeAll { $0.payoutId == id }
         pendingDeletedPropEntryIds.insert(id)
+        deleteAttachments(ownerType: "prop-entry", ownerIds: [id])
         saveToDisk(immediate: true)
-        Task {
+        invalidatePerformanceCaches()
+
+        let service = SupabaseService.shared
+        if !service.isConfigured {
+            pendingDeletedPropEntryIds.remove(id)
+            saveToDisk()
+            return
+        }
+        guard service.hasAuthenticatedSession else {
+            AppLogger.info("Remote prop entry deletion queued until Supabase sign-in for \(id).")
+            return
+        }
+        RemoteWriteCoordinator.enqueue(key: "prop-entry:\(id)") { [weak self] in
+            guard let self else { return }
             do {
                 try await SupabaseService.shared.deletePropEntry(id: id)
-                pendingDeletedPropEntryIds.remove(id)
-                saveToDisk()
+                self.pendingDeletedPropEntryIds.remove(id)
+                self.saveToDisk()
             } catch {
                 AppLogger.warning("Remote prop entry deletion deferred for \(id): \(error.localizedDescription)")
             }

@@ -9,6 +9,7 @@ struct SupabaseSyncContext {
     var tradesCount = 0
     var executionsCount = 0
     var propCount = 0
+    var accountsSynced = false
     var warnings: [String] = []
 }
 
@@ -100,7 +101,7 @@ extension TradeDataStore {
             for id in Array(pendingDeletedAttachmentIds) {
                 do {
                     if let path = pendingDeletedAttachmentPaths[id], !path.isEmpty {
-                        try? await SupabaseService.shared.deleteAttachmentFile(storagePath: path)
+                        try await SupabaseService.shared.deleteAttachmentFile(storagePath: path)
                     }
                     try await SupabaseService.shared.deleteAttachmentRecord(id: id)
                     pendingDeletedAttachmentIds.remove(id)
@@ -140,8 +141,9 @@ extension TradeDataStore {
         // 1. Synchronize Accounts
         do {
             let remoteAccounts = (try await SupabaseService.shared.fetchAccounts()).filter {
-                !$0.name.hasPrefix("Account ") && Self.isDemoAccountRecord($0)
+                !$0.name.hasPrefix("Account ") && !Self.isDemoAccountRecord($0)
             }
+            ctx.accountsSynced = true
             ctx.accountsCount = remoteAccounts.count
             mergeRemoteAccounts(remoteAccounts)
             
@@ -237,12 +239,8 @@ extension TradeDataStore {
                 if let idx = localTrades.firstIndex(where: { $0.key == rTrade.key }) {
                     var local = localTrades[idx]
 
-                    // Safeguard: Never overwrite a locally closed trade with an open status from cloud
-                    if local.status.isClosed && rTrade.status == .open {
-                        continue
-                    }
-
                     let isBrokerSynced = local.key.hasPrefix("the5ers_") || local.key.hasPrefix("ctrader_") || local.key.hasPrefix("exness_") || local.key.hasPrefix("mt5_")
+                    let preserveLocalClosed = local.status.isClosed && rTrade.status == .open
                     if isBrokerSynced {
                         var mutated = false
                         // If remote trade is closed with valid exit/P&L while local is still open or missing exit/P&L, adopt remote closed execution data
@@ -299,39 +297,91 @@ extension TradeDataStore {
                         if local.mfePoints == nil && rTrade.mfePoints != nil { local.mfePoints = rTrade.mfePoints; mutated = true }
                         let localStamp = local.updatedAt ?? .distantPast
                         let remoteStamp = rTrade.updatedAt ?? .distantPast
+
+                        // Remote wins only when it is newer and actually carries a value;
+                        // empty remote annotation fields must never wipe offline local edits.
+                        var finalNotes = local.notes
+                        var finalTags = local.tags
+                        var finalMistakes = local.mistakes
+                        var finalRating = local.rating
+                        var finalStopLoss = local.stopLoss
+                        var finalProfitTarget = local.profitTarget
+                        var finalPlaybookId = local.playbookId
+                        var finalReviewedAt = local.reviewedAt
                         if remoteStamp > localStamp {
-                            local.notes = rTrade.notes
-                            local.tags = rTrade.tags
-                            local.mistakes = rTrade.mistakes
-                            local.rating = rTrade.rating
-                            local.stopLoss = rTrade.stopLoss
-                            local.profitTarget = rTrade.profitTarget
-                            if let rPb = rTrade.playbookId, !rPb.isEmpty { local.playbookId = rPb }
-                            local.reviewedAt = rTrade.reviewedAt
+                            if let rNotes = rTrade.notes, !rNotes.isEmpty { finalNotes = rNotes }
+                            if !rTrade.tags.isEmpty { finalTags = rTrade.tags }
+                            if !rTrade.mistakes.isEmpty { finalMistakes = rTrade.mistakes }
+                            if let rRating = rTrade.rating { finalRating = rRating }
+                            if let rStopLoss = rTrade.stopLoss { finalStopLoss = rStopLoss }
+                            if let rTarget = rTrade.profitTarget { finalProfitTarget = rTarget }
+                            if let rPlaybook = rTrade.playbookId, !rPlaybook.isEmpty { finalPlaybookId = rPlaybook }
+                            if let rReviewed = rTrade.reviewedAt { finalReviewedAt = rReviewed }
+                        }
+                        if finalPlaybookId == nil || finalPlaybookId?.isEmpty == true {
+                            finalPlaybookId = defaultPlaybook?.id
+                        }
+                        if local.notes != finalNotes { local.notes = finalNotes; mutated = true }
+                        if local.tags != finalTags { local.tags = finalTags; mutated = true }
+                        if local.mistakes != finalMistakes { local.mistakes = finalMistakes; mutated = true }
+                        if local.rating != finalRating { local.rating = finalRating; mutated = true }
+                        if local.stopLoss != finalStopLoss { local.stopLoss = finalStopLoss; mutated = true }
+                        if local.profitTarget != finalProfitTarget { local.profitTarget = finalProfitTarget; mutated = true }
+                        if local.playbookId != finalPlaybookId { local.playbookId = finalPlaybookId; mutated = true }
+                        if local.reviewedAt != finalReviewedAt { local.reviewedAt = finalReviewedAt; mutated = true }
+                        if remoteStamp > localStamp && local.updatedAt != rTrade.updatedAt {
                             local.updatedAt = rTrade.updatedAt
                             mutated = true
-                        } else if localStamp > remoteStamp {
-                            // Annotation edits on a broker-synced trade: upload a merged row so remote broker figures stay authoritative.
-                            var merged = rTrade
-                            merged.notes = local.notes
-                            merged.tags = local.tags
-                            merged.mistakes = local.mistakes
-                            merged.rating = local.rating
-                            merged.stopLoss = local.stopLoss
-                            merged.profitTarget = local.profitTarget
-                            if let lPb = local.playbookId, !lPb.isEmpty { merged.playbookId = lPb }
-                            merged.reviewedAt = local.reviewedAt
-                            merged.mae = local.mae ?? rTrade.mae
-                            merged.mfe = local.mfe ?? rTrade.mfe
-                            merged.maePoints = local.maePoints ?? rTrade.maePoints
-                            merged.mfePoints = local.mfePoints ?? rTrade.mfePoints
-                            merged.updatedAt = local.updatedAt
+                        }
+
+                        // Build the uploaded row from remote broker figures, then overlay resolved
+                        // annotations (and local closed state when the remote row is stale-open).
+                        var merged = rTrade
+                        merged.notes = finalNotes
+                        merged.tags = finalTags
+                        merged.mistakes = finalMistakes
+                        merged.rating = finalRating
+                        merged.stopLoss = finalStopLoss
+                        merged.profitTarget = finalProfitTarget
+                        merged.playbookId = finalPlaybookId
+                        merged.reviewedAt = finalReviewedAt
+                        merged.mae = local.mae ?? rTrade.mae
+                        merged.mfe = local.mfe ?? rTrade.mfe
+                        merged.maePoints = local.maePoints ?? rTrade.maePoints
+                        merged.mfePoints = local.mfePoints ?? rTrade.mfePoints
+                        if preserveLocalClosed {
+                            merged.status = local.status
+                            merged.closedAt = local.closedAt ?? rTrade.closedAt
+                            merged.openQuantity = local.openQuantity
+                            merged.avgExit = local.avgExit ?? rTrade.avgExit
+                            merged.grossPnl = local.grossPnl
+                            merged.netPnl = local.netPnl
+                            merged.fees = local.fees
+                            merged.swap = local.swap ?? rTrade.swap
+                            if !local.executionIds.isEmpty {
+                                merged.executionIds = local.executionIds
+                                merged.executionCount = local.executionCount
+                            }
+                            if !local.exits.isEmpty {
+                                merged.exits = local.exits
+                            }
+                            if let localDuration = local.durationMs {
+                                merged.durationMs = localDuration
+                            }
+                        }
+                        if localStamp >= remoteStamp, let localUpdated = local.updatedAt {
+                            merged.updatedAt = localUpdated
+                        }
+                        if merged != rTrade || localStamp > remoteStamp || preserveLocalClosed {
                             dirtyTradesToUpload.append(merged)
                         }
                         if mutated {
                             localTrades[idx] = local
                             tradesModified = true
                         }
+                    } else if preserveLocalClosed {
+                        // Local non-broker trade is already closed; never let a stale-open remote copy reopen it.
+                        dirtyTradesToUpload.append(local)
                     } else {
                         let localStamp = local.updatedAt ?? .distantPast
                         let remoteStamp = rTrade.updatedAt ?? .distantPast
@@ -473,6 +523,7 @@ extension TradeDataStore {
             }
             // Only upload local non-MT5 executions missing on Supabase
             let remoteExecIds = Set(remoteExecutions.map(\.id))
+            let remoteExecDedupKeys = Set(remoteExecutions.filter { !$0.contentHash.isEmpty }.map(\.dedupKey))
             let execsToUpload: [Execution] = executions.compactMap { fill in
                 guard !fill.id.hasPrefix("mt5-"), !pendingDeletedExecutionIds.contains(fill.id), !remoteExecIds.contains(fill.id) else { return nil }
                 if pendingDeletedAccountIds.contains(fill.accountId) || pendingDeletedAccountIds.contains(where: { $0.isEquivalentAccountId(to: fill.accountId) }) {
@@ -482,22 +533,30 @@ extension TradeDataStore {
                     return nil
                 }
                 if Self.isDemoAccountRecord(matched) { return nil }
-                if matched.id == fill.accountId { return fill }
-                return Execution(
-                    id: fill.id,
-                    accountId: matched.id,
-                    symbol: fill.symbol,
-                    side: fill.side,
-                    quantity: fill.quantity,
-                    price: fill.price,
-                    fee: fill.fee,
-                    swap: fill.swap,
-                    executedAt: fill.executedAt,
-                    assetClass: fill.assetClass,
-                    source: fill.source,
-                    contentHash: fill.contentHash,
-                    importMetadataJson: fill.importMetadataJson
-                )
+                let normalized: Execution
+                if matched.id == fill.accountId {
+                    normalized = fill
+                } else {
+                    normalized = Execution(
+                        id: fill.id,
+                        accountId: matched.id,
+                        symbol: fill.symbol,
+                        side: fill.side,
+                        quantity: fill.quantity,
+                        price: fill.price,
+                        fee: fill.fee,
+                        swap: fill.swap,
+                        executedAt: fill.executedAt,
+                        assetClass: fill.assetClass,
+                        source: fill.source,
+                        contentHash: fill.contentHash,
+                        importMetadataJson: fill.importMetadataJson
+                    )
+                }
+                if !normalized.contentHash.isEmpty && remoteExecDedupKeys.contains(normalized.dedupKey) {
+                    return nil
+                }
+                return normalized
             }
             if !execsToUpload.isEmpty {
                 do {
@@ -525,6 +584,7 @@ extension TradeDataStore {
             var playbooksModified = false
             var playbooksToUpload: [Playbook] = []
             var tombstoneChanged = false
+            var failedPlaybookDeletes = Set<String>()
             
             // 1. Reconcile remote playbooks against local
             for rPb in remotePlaybooks {
@@ -536,6 +596,7 @@ extension TradeDataStore {
                         tombstoneChanged = true
                     } catch {
                         if Self.isCancellation(error) { return false }
+                        failedPlaybookDeletes.insert(rPb.id)
                         AppLogger.warning("Remote playbook deletion deferred for \(rPb.id): \(error.localizedDescription)")
                     }
                     continue
@@ -574,6 +635,14 @@ extension TradeDataStore {
             localPlaybooks.removeAll { deletedPlaybookIds.contains($0.id) }
             if localPlaybooks.count != countBeforePurge {
                 playbooksModified = true
+            }
+            let remotePlaybookIds = Set(remotePlaybooks.map(\.id))
+            let clearableTombstones = deletedPlaybookIds.filter { id in
+                !remotePlaybookIds.contains(id) && !failedPlaybookDeletes.contains(id)
+            }
+            if !clearableTombstones.isEmpty {
+                deletedPlaybookIds.subtract(clearableTombstones)
+                tombstoneChanged = true
             }
             
             if playbooksModified || tombstoneChanged {

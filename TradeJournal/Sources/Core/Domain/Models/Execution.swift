@@ -259,7 +259,10 @@ public struct Trade: Identifiable, Codable, Equatable, Hashable {
     public func isReconstructedMT5Ghost(onMT5BackedAccount isMT5Backed: Bool) -> Bool {
         guard !isMT5Canonical else { return false }
         if usesMT5Fills { return true }
-        return isMT5Backed && executionIds.isEmpty && key.hasPrefix("\(accountId)|")
+        guard isMT5Backed && executionIds.isEmpty else { return false }
+        if key.hasPrefix("\(accountId)|") { return true }
+        let keyAccountId = key.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+        return !keyAccountId.isEmpty && keyAccountId.isEquivalentAccountId(to: accountId)
     }
     
     /// Signed swap amount (negative = cost, positive = credit). `0` when the broker reports no swap.

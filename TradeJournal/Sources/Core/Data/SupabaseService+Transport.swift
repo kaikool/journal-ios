@@ -235,9 +235,18 @@ extension SupabaseService {
                     }
                 }
             }
+
+            // Stamp explicit tenant ownership so RLS WITH CHECK and composite-key upserts do not rely on defaults.
+            if let ownerId = authenticatedUserId {
+                for i in jsonArray.indices where jsonArray[i]["user_id"] == nil {
+                    jsonArray[i]["user_id"] = ownerId
+                }
+            }
             
             // 2. Post batch with dynamic fallback retry on column schema cache miss
             var retryCount = 0
+            var lastError: Error?
+            var batchCompleted = false
             while retryCount < 5 {
                 let body = try normalizeJsonArrayForPostgrest(jsonArray)
                 let request = try makeRequest(endpoint: endpoint, method: "POST", body: body, preferMerge: true)
@@ -245,8 +254,10 @@ extension SupabaseService {
                 
                 do {
                     try validateResponse(response, data: data, endpoint: endpoint)
+                    batchCompleted = true
                     break // Successfully synced batch
                 } catch {
+                    lastError = error
                     let errMsg = error.localizedDescription
                     if let missingCol = extractMissingColumn(from: errMsg), retryCount < 5 {
                         AppLogger.warning("Supabase: Remote table '\(endpointName)' is missing column '\(missingCol)'. Stripping from payload and retrying...")
@@ -264,11 +275,15 @@ extension SupabaseService {
                     } else if endpointName == "prop_audit" && (errMsg.contains("row-level security") || errMsg.contains("RLS") || errMsg.contains("403")) {
                         // Tolerate remote prop_audit RLS restriction without aborting the sync
                         AppLogger.warning("Supabase: prop_audit skipped due to remote RLS policy: \(errMsg)")
+                        batchCompleted = true
                         break
                     } else {
                         throw error
                     }
                 }
+            }
+            if !batchCompleted, let lastError {
+                throw lastError
             }
         }
     }

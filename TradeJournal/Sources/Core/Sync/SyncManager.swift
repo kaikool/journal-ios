@@ -75,10 +75,12 @@ public final class SyncManager: ObservableObject {
     
     private var backgroundBackupTask: Task<Void, Never>? = nil
     private var activeSyncTask: Task<[SyncResult], Never>? = nil
+    private var activeSyncGeneration: Int = 0
     
     /// Cancels any in-progress sync operation across all registered providers
     @MainActor
     public func cancelSync() {
+        self.activeSyncGeneration += 1
         self.isCancelledByUser = true
         backgroundBackupTask?.cancel()
         backgroundBackupTask = nil
@@ -86,6 +88,7 @@ public final class SyncManager: ObservableObject {
         activeSyncTask = nil
         TradeDataStore.shared.activeSupabaseSyncTask?.cancel()
         TradeDataStore.shared.activeSupabaseSyncTask = nil
+        SupabaseSyncRunTracker.shared.reset()
         self.isSyncing = false
         self.currentProgress = "Synchronization cancelled."
         TradeDataStore.shared.isSyncing = false
@@ -134,20 +137,29 @@ public final class SyncManager: ObservableObject {
         }
         
         self.isCancelledByUser = false
+        self.activeSyncGeneration += 1
+        let generation = self.activeSyncGeneration
         
         let task = Task.detached(priority: .userInitiated) { @MainActor [weak self] () -> [SyncResult] in
             guard let self = self else { return [] }
-            return await self.executeSyncPipeline(options: options)
+            return await self.executeSyncPipeline(options: options, generation: generation)
         }
         self.activeSyncTask = task
         
         let results = await task.value
-        self.activeSyncTask = nil
+        if self.activeSyncGeneration == generation {
+            self.activeSyncTask = nil
+        }
         return results
+    }
+
+    private func isActiveSyncRun(_ generation: Int) -> Bool {
+        activeSyncGeneration == generation && isSyncing && !isCancelledByUser && !Task.isCancelled
     }
     
     @MainActor
-    private func executeSyncPipeline(options: SyncOptions) async -> [SyncResult] {
+    private func executeSyncPipeline(options: SyncOptions, generation: Int) async -> [SyncResult] {
+        guard self.activeSyncGeneration == generation, !Task.isCancelled else { return [] }
         self.isSyncing = true
         self.isCancelledByUser = false
         self.currentProgress = "Initializing synchronization..."
@@ -156,9 +168,11 @@ public final class SyncManager: ObservableObject {
         TradeDataStore.shared.lastSyncSummary = self.currentProgress
         
         defer {
-            self.isSyncing = false
-            self.currentProgress = nil
-            TradeDataStore.shared.isSyncing = false
+            if self.activeSyncGeneration == generation {
+                self.isSyncing = false
+                self.currentProgress = nil
+                TradeDataStore.shared.isSyncing = false
+            }
         }
         
         var results: [SyncResult] = []
@@ -179,9 +193,11 @@ public final class SyncManager: ObservableObject {
         
         // 2. Synchronize market data sources sequentially
         for provider in brokerProviders {
-            if self.isCancelledByUser || !self.isSyncing {
-                TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
-                TradeDataStore.shared.lastSyncError = nil
+            if !isActiveSyncRun(generation) {
+                if self.activeSyncGeneration == generation {
+                    TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
+                    TradeDataStore.shared.lastSyncError = nil
+                }
                 return results
             }
             
@@ -191,17 +207,19 @@ public final class SyncManager: ObservableObject {
             do {
                 let res = try await provider.performSync(options: options) { [weak self] update in
                     Task { @MainActor in
-                        guard let self = self, !self.isCancelledByUser else { return }
+                        guard let self = self, self.activeSyncGeneration == generation, !self.isCancelledByUser else { return }
                         self.currentProgress = "\(update.providerName): \(update.message)"
                     }
                 }
                 results.append(res)
                 lastSyncResults[provider.id] = res
             } catch {
-                if self.isCancelledByUser || !self.isSyncing {
+                if !isActiveSyncRun(generation) {
                     AppLogger.info("Sync cancelled for \(provider.displayName)")
-                    TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
-                    TradeDataStore.shared.lastSyncError = nil
+                    if self.activeSyncGeneration == generation {
+                        TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
+                        TradeDataStore.shared.lastSyncError = nil
+                    }
                     return results
                 }
                 let errResult = SyncResult(
@@ -216,9 +234,11 @@ public final class SyncManager: ObservableObject {
             }
         }
         
-        if self.isCancelledByUser || !self.isSyncing {
-            TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
-            TradeDataStore.shared.lastSyncError = nil
+        if !isActiveSyncRun(generation) {
+            if self.activeSyncGeneration == generation {
+                TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
+                TradeDataStore.shared.lastSyncError = nil
+            }
             return results
         }
         
@@ -227,9 +247,11 @@ public final class SyncManager: ObservableObject {
         
         // 4. If Cloud Backup is requested and Supabase provider is configured, backup fresh data
         if options.backupToCloud, let supabaseProvider = provider(for: "supabase"), supabaseProvider.isConfigured {
-            if self.isCancelledByUser || !self.isSyncing {
-                TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
-                TradeDataStore.shared.lastSyncError = nil
+            if !isActiveSyncRun(generation) {
+                if self.activeSyncGeneration == generation {
+                    TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
+                    TradeDataStore.shared.lastSyncError = nil
+                }
                 return results
             }
             
@@ -239,17 +261,19 @@ public final class SyncManager: ObservableObject {
             do {
                 let cloudRes = try await supabaseProvider.performSync(options: options) { [weak self] update in
                     Task { @MainActor in
-                        guard let self = self, !self.isCancelledByUser else { return }
+                        guard let self = self, self.activeSyncGeneration == generation, !self.isCancelledByUser else { return }
                         self.currentProgress = update.message
                     }
                 }
                 results.append(cloudRes)
                 lastSyncResults["supabase"] = cloudRes
             } catch {
-                if self.isCancelledByUser || !self.isSyncing {
+                if !isActiveSyncRun(generation) {
                     AppLogger.info("Supabase sync cancelled.")
-                    TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
-                    TradeDataStore.shared.lastSyncError = nil
+                    if self.activeSyncGeneration == generation {
+                        TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
+                        TradeDataStore.shared.lastSyncError = nil
+                    }
                     return results
                 }
                 let cloudErr = SyncResult(
@@ -268,9 +292,11 @@ public final class SyncManager: ObservableObject {
         self.lastSyncDate = now
         TradeDataStore.shared.lastSyncDate = now
         
-        if self.isCancelledByUser || !self.isSyncing {
-            TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
-            TradeDataStore.shared.lastSyncError = nil
+        if !isActiveSyncRun(generation) {
+            if self.activeSyncGeneration == generation {
+                TradeDataStore.shared.lastSyncSummary = "Synchronization cancelled."
+                TradeDataStore.shared.lastSyncError = nil
+            }
             return results
         }
         

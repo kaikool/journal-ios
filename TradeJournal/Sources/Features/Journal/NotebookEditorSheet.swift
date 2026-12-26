@@ -20,6 +20,7 @@ public struct NotebookEditorSheet: View {
     @State private var showInquirySheet: Bool = false
     @State private var autoSaveTask: Task<Void, Never>? = nil
     @State private var hasPendingChanges: Bool = false
+    @State private var isDeleted: Bool = false
     
     public init(
         noteId: String,
@@ -166,6 +167,10 @@ public struct NotebookEditorSheet: View {
                 title: "Delete this note?",
                 message: "This note will be permanently removed."
             ) {
+                isDeleted = true
+                autoSaveTask?.cancel()
+                autoSaveTask = nil
+                hasPendingChanges = false
                 dataStore.deleteNote(id: noteId)
                 dismiss()
             }
@@ -274,14 +279,19 @@ public struct NotebookEditorSheet: View {
     private func flushSave() {
         autoSaveTask?.cancel()
         autoSaveTask = nil
-        guard hasPendingChanges else { return }
-        hasPendingChanges = false
-        try? dataStore.patchNote(
-            id: noteId,
-            title: title,
-            content: content,
-            folderId: selectedFolderId,
-            tradeKey: .some(tradeKey)
-        )
+        guard !isDeleted, hasPendingChanges else { return }
+        do {
+            _ = try dataStore.patchNote(
+                id: noteId,
+                title: title,
+                content: content,
+                folderId: selectedFolderId,
+                tradeKey: .some(tradeKey)
+            )
+            hasPendingChanges = false
+        } catch {
+            AppLogger.warning("Note autosave failed for \(noteId): \(error.localizedDescription)")
+            hasPendingChanges = true
+        }
     }
 }

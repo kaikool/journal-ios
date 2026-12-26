@@ -551,6 +551,7 @@ extension TradeDataStore {
         saveToDisk(immediate: true)
         AppLogger.info("Deleted trade \(key), remaining trades: \(trades.count)")
         Task {
+            guard SupabaseService.shared.isConfigured else { return }
             do {
                 try await SupabaseService.shared.deleteTrade(key: key)
                 if !idsToDelete.isEmpty {
@@ -724,6 +725,7 @@ extension TradeDataStore {
         AppLogger.info("Updated manual trade for \(cleanSymbol). Total trades now: \(trades.count)")
         if updatedKey != key {
             Task {
+                guard SupabaseService.shared.isConfigured else { return }
                 do {
                     try await SupabaseService.shared.deleteTrade(key: key)
                     self.pendingDeletedTradeKeys.remove(key)
@@ -735,6 +737,7 @@ extension TradeDataStore {
         }
         if !oldIds.isEmpty {
             Task {
+                guard SupabaseService.shared.isConfigured else { return }
                 do {
                     try await SupabaseService.shared.deleteExecutions(ids: Array(oldIds))
                     self.pendingDeletedExecutionIds.subtract(oldIds)

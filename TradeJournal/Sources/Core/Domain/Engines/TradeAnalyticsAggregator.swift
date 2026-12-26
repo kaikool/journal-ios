@@ -179,25 +179,40 @@ public enum TradeAnalyticsAggregator {
             guard !excursions.isEmpty else { return nil }
             var totalMae = Decimal.zero
             var totalMfe = Decimal.zero
-            var worstMae = Decimal.zero
+            var maeCount = 0
+            var mfeCount = 0
+            var worstMae: Decimal?
             var validCount = 0
+            var sampledMfeTradeKeys = Set<String>()
             
             for exc in excursions {
-                if let est = exc.estimate {
-                    if let m = est.mae {
-                        totalMae += m
-                        if m < worstMae { worstMae = m }
+                guard let est = exc.estimate else { continue }
+                let hasMae = est.mae != nil
+                let hasMfe = est.mfe != nil
+                guard hasMae || hasMfe else { continue }
+                validCount += 1
+                if let m = est.mae {
+                    totalMae += m
+                    maeCount += 1
+                    if let currentWorst = worstMae {
+                        if abs(m) > abs(currentWorst) { worstMae = m }
+                    } else {
+                        worstMae = m
                     }
-                    if let f = est.mfe {
-                        totalMfe += f
-                    }
-                    validCount += 1
+                }
+                if let f = est.mfe {
+                    totalMfe += f
+                    mfeCount += 1
+                    sampledMfeTradeKeys.insert(exc.tradeKey)
                 }
             }
             guard validCount > 0 else { return nil }
-            let avgMae = totalMae / Decimal(validCount)
-            let avgMfe = totalMfe / Decimal(validCount)
-            let efficiencyPct: Double? = (totalMfe > 0) ? (NSDecimalNumber(decimal: (netPnl / totalMfe) * 100).doubleValue) : nil
+            let avgMae = maeCount > 0 ? totalMae / Decimal(maeCount) : nil
+            let avgMfe = mfeCount > 0 ? totalMfe / Decimal(mfeCount) : nil
+            let sampledNetPnl = closed
+                .filter { sampledMfeTradeKeys.contains($0.key) }
+                .reduce(Decimal.zero) { $0 + $1.netPnl }
+            let efficiencyPct: Double? = (totalMfe > 0) ? (NSDecimalNumber(decimal: (sampledNetPnl / totalMfe) * 100).doubleValue) : nil
             
             return ExcursionAnalyticsSummary(
                 sampleSize: validCount,

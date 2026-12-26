@@ -94,6 +94,15 @@ internal enum PostgrestEncoding {
 /// Acts as Facade coordinating TradeSync, PropFirmSync, JournalSync, StorageService, and MigrationHelper.
 public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
     public static let shared = SupabaseService()
+
+    /// Last-resort storage for signed-in tokens when Keychain writes fail (for example resigned sideloaded IPAs).
+    private enum SessionFallbackKeys {
+        static let url = "fallback_supabase_url"
+        static let anonKey = "fallback_supabase_anon_key"
+        static let accessToken = "fallback_supabase_access_token"
+        static let refreshToken = "fallback_supabase_refresh_token"
+        static let expiry = "fallback_supabase_token_expires_at"
+    }
     
     // Dynamic Supabase configuration loaded securely from Keychain, Environment, or Info.plist
     public static var defaultSupabaseUrl: String {
@@ -152,6 +161,20 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
     /// Snapshot of the current user access token for callers that need a consistent read.
     public var currentAccessToken: String? { accessToken }
 
+    /// JWT subject (auth.users.id) of the signed-in user, used to stamp explicit tenant ownership on writes.
+    internal var authenticatedUserId: String? {
+        guard let token = accessToken else { return nil }
+        let parts = token.split(separator: ".")
+        guard parts.count == 3,
+              let payloadData = Self.base64URLDecode(String(parts[1])),
+              let json = try? JSONSerialization.jsonObject(with: payloadData) as? [String: Any],
+              let sub = json["sub"] as? String,
+              !sub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return sub
+    }
+
     internal let session = URLSession.shared
 
     internal func withStateLock<T>(_ body: () -> T) -> T {
@@ -174,8 +197,16 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
     /// Cloud sync requires an authenticated Supabase user because RLS is per-user.
     public var hasAuthenticatedSession: Bool {
         withStateLock {
-            guard let token = _accessToken?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
-            return !token.isEmpty
+            guard let token = _accessToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else {
+                return false
+            }
+            if let expiry = _tokenExpiresAt, expiry <= Date() {
+                // An expired access token is still recoverable only while a refresh token exists.
+                guard let refresh = _refreshToken?.trimmingCharacters(in: .whitespacesAndNewlines), !refresh.isEmpty else {
+                    return false
+                }
+            }
+            return true
         }
     }
 
@@ -255,15 +286,24 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
         let kcToken = KeychainManager.get(forKey: "supabase_access_token")
         let kcRefresh = KeychainManager.get(forKey: "supabase_refresh_token")
         let kcExpiry = KeychainManager.get(forKey: "supabase_token_expires_at")
+        let fallbackUrl = UserDefaults.standard.string(forKey: SessionFallbackKeys.url) ?? ""
+        let fallbackKey = UserDefaults.standard.string(forKey: SessionFallbackKeys.anonKey) ?? ""
+        let fallbackToken = UserDefaults.standard.string(forKey: SessionFallbackKeys.accessToken)
+        let fallbackRefresh = UserDefaults.standard.string(forKey: SessionFallbackKeys.refreshToken)
+        let fallbackExpiry = UserDefaults.standard.string(forKey: SessionFallbackKeys.expiry)
         
-        let savedUrl = kcUrl.isEmpty ? (UserDefaults.standard.string(forKey: "supabase_url") ?? "") : kcUrl
-        let savedKey = kcKey.isEmpty ? (UserDefaults.standard.string(forKey: "supabase_anon_key") ?? "") : kcKey
-        let savedToken = kcToken ?? UserDefaults.standard.string(forKey: "supabase_access_token")
+        let savedUrl = kcUrl.isEmpty ? ((UserDefaults.standard.string(forKey: "supabase_url") ?? fallbackUrl)) : kcUrl
+        let savedKey = kcKey.isEmpty ? ((UserDefaults.standard.string(forKey: "supabase_anon_key") ?? fallbackKey)) : kcKey
+        let savedToken = kcToken ?? fallbackToken ?? UserDefaults.standard.string(forKey: "supabase_access_token")
+        let savedRefresh = kcRefresh ?? fallbackRefresh
+        let savedExpiry = kcExpiry ?? fallbackExpiry
         
         // Migrate legacy plain text to Keychain and remove from unencrypted UserDefaults
         if !savedUrl.isEmpty && kcUrl.isEmpty {
-            if Self.normalizeAndValidateHTTPSURL(savedUrl) != nil {
-                KeychainManager.set(savedUrl, forKey: "supabase_url")
+            if let normalizedUrl = Self.normalizeAndValidateHTTPSURL(savedUrl) {
+                if !KeychainManager.set(normalizedUrl, forKey: "supabase_url") {
+                    UserDefaults.standard.set(normalizedUrl, forKey: SessionFallbackKeys.url)
+                }
             } else {
                 AppLogger.warning("Supabase: Ignoring legacy stored URL because HTTPS is required.")
             }
@@ -273,20 +313,37 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
             if Self.isSecretKey(savedKey) {
                 AppLogger.warning("Supabase: Refusing to migrate a secret key from legacy storage.")
             } else {
-                KeychainManager.set(Self.normalizeAnonKey(savedKey), forKey: "supabase_anon_key")
+                let normalizedKey = Self.normalizeAnonKey(savedKey)
+                if !KeychainManager.set(normalizedKey, forKey: "supabase_anon_key") {
+                    UserDefaults.standard.set(normalizedKey, forKey: SessionFallbackKeys.anonKey)
+                }
             }
             UserDefaults.standard.removeObject(forKey: "supabase_anon_key")
         }
         if let t = savedToken, kcToken == nil {
-            KeychainManager.set(t, forKey: "supabase_access_token")
+            if !KeychainManager.set(t, forKey: "supabase_access_token") {
+                UserDefaults.standard.set(t, forKey: SessionFallbackKeys.accessToken)
+            }
+        }
+        if let r = savedRefresh, kcRefresh == nil {
+            if !KeychainManager.set(r, forKey: "supabase_refresh_token") {
+                UserDefaults.standard.set(r, forKey: SessionFallbackKeys.refreshToken)
+            }
+        }
+        if let e = savedExpiry, kcExpiry == nil {
+            if !KeychainManager.set(e, forKey: "supabase_token_expires_at") {
+                UserDefaults.standard.set(e, forKey: SessionFallbackKeys.expiry)
+            }
         }
         // Legacy plaintext copies are never retained once read.
         UserDefaults.standard.removeObject(forKey: "supabase_url")
         UserDefaults.standard.removeObject(forKey: "supabase_anon_key")
         UserDefaults.standard.removeObject(forKey: "supabase_access_token")
         
-        let candidateUrl = Self.normalizeAndValidateHTTPSURL(savedUrl) ?? Self.defaultSupabaseUrl
-        let candidateKey = savedKey.isEmpty ? Self.defaultSupabaseAnonKey : savedKey
+        let bundledUrl = AppSecretsLoader.loadSecret(named: "SUPABASE_URL") ?? Self.defaultSupabaseUrl
+        let bundledKey = AppSecretsLoader.loadSecret(named: "SUPABASE_ANON_KEY") ?? Self.defaultSupabaseAnonKey
+        let candidateUrl = Self.normalizeAndValidateHTTPSURL(savedUrl) ?? bundledUrl
+        let candidateKey = savedKey.isEmpty ? bundledKey : savedKey
         self._supabaseUrl = Self.normalizeAndValidateHTTPSURL(candidateUrl) ?? ""
         if !candidateKey.isEmpty && Self.isSecretKey(candidateKey) {
             AppLogger.warning("Supabase: Refusing to load a secret key into the client configuration.")
@@ -295,8 +352,8 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
             self._supabaseAnonKey = Self.normalizeAnonKey(candidateKey)
         }
         self._accessToken = savedToken
-        self._refreshToken = kcRefresh
-        if let expiryStr = kcExpiry, let ts = Double(expiryStr) {
+        self._refreshToken = savedRefresh
+        if let expiryStr = savedExpiry, let ts = Double(expiryStr) {
             self._tokenExpiresAt = Date(timeIntervalSince1970: ts)
         }
     }
@@ -311,11 +368,23 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
             return
         }
         let cleanKey = Self.normalizeAnonKey(anonKey)
+        let tokenWasProvided = token != nil
         let trimmedToken = token?.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanToken: String? = (trimmedToken?.isEmpty ?? true) ? nil : trimmedToken
 
         var oldRefreshTask: Task<Void, Never>? = nil
+        var shouldDisconnectRealtime = false
         withStateLock {
+            let sameProject = _supabaseUrl == cleanUrl && _supabaseAnonKey == cleanKey
+            if sameProject && !tokenWasProvided {
+                // Saving the existing project URL/key must not sign the user out.
+                persistSessionSecret(cleanUrl, keychainKey: "supabase_url", fallbackKey: SessionFallbackKeys.url)
+                persistSessionSecret(cleanKey, keychainKey: "supabase_anon_key", fallbackKey: SessionFallbackKeys.anonKey)
+                UserDefaults.standard.removeObject(forKey: "supabase_url")
+                UserDefaults.standard.removeObject(forKey: "supabase_anon_key")
+                return
+            }
+            shouldDisconnectRealtime = true
             tokenGeneration += 1
             activeRefreshID = nil
             oldRefreshTask = activeRefreshTask
@@ -327,20 +396,25 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
             _tokenExpiresAt = nil
 
             // Persist inside the state lock so concurrent session writes cannot reorder keychain updates.
-            KeychainManager.set(cleanUrl, forKey: "supabase_url")
-            KeychainManager.set(cleanKey, forKey: "supabase_anon_key")
+            persistSessionSecret(cleanUrl, keychainKey: "supabase_url", fallbackKey: SessionFallbackKeys.url)
+            persistSessionSecret(cleanKey, keychainKey: "supabase_anon_key", fallbackKey: SessionFallbackKeys.anonKey)
             if let t = cleanToken, !t.isEmpty {
-                KeychainManager.set(t, forKey: "supabase_access_token")
+                persistSessionSecret(t, keychainKey: "supabase_access_token", fallbackKey: SessionFallbackKeys.accessToken)
             } else {
-                KeychainManager.delete(forKey: "supabase_access_token")
+                deleteSessionSecret(keychainKey: "supabase_access_token", fallbackKey: SessionFallbackKeys.accessToken)
             }
-            KeychainManager.delete(forKey: "supabase_refresh_token")
-            KeychainManager.delete(forKey: "supabase_token_expires_at")
+            deleteSessionSecret(keychainKey: "supabase_refresh_token", fallbackKey: SessionFallbackKeys.refreshToken)
+            deleteSessionSecret(keychainKey: "supabase_token_expires_at", fallbackKey: SessionFallbackKeys.expiry)
             UserDefaults.standard.removeObject(forKey: "supabase_url")
             UserDefaults.standard.removeObject(forKey: "supabase_anon_key")
             UserDefaults.standard.removeObject(forKey: "supabase_access_token")
         }
         oldRefreshTask?.cancel()
+        if shouldDisconnectRealtime {
+            Task { @MainActor in
+                SupabaseRealtimeService.shared.disconnect()
+            }
+        }
     }
     
     internal func storeSession(accessToken: String, refreshToken: String?, expiresIn: Double?) {
@@ -359,17 +433,17 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
             }
             _tokenExpiresAt = expiry
 
-            KeychainManager.set(accessToken, forKey: "supabase_access_token")
+            persistSessionSecret(accessToken, keychainKey: "supabase_access_token", fallbackKey: SessionFallbackKeys.accessToken)
             UserDefaults.standard.removeObject(forKey: "supabase_access_token")
             if let refresh = refreshToken, !refresh.isEmpty {
-                KeychainManager.set(refresh, forKey: "supabase_refresh_token")
+                persistSessionSecret(refresh, keychainKey: "supabase_refresh_token", fallbackKey: SessionFallbackKeys.refreshToken)
             } else {
-                KeychainManager.delete(forKey: "supabase_refresh_token")
+                deleteSessionSecret(keychainKey: "supabase_refresh_token", fallbackKey: SessionFallbackKeys.refreshToken)
             }
             if let expiry {
-                KeychainManager.set(String(expiry.timeIntervalSince1970), forKey: "supabase_token_expires_at")
+                persistSessionSecret(String(expiry.timeIntervalSince1970), keychainKey: "supabase_token_expires_at", fallbackKey: SessionFallbackKeys.expiry)
             } else {
-                KeychainManager.delete(forKey: "supabase_token_expires_at")
+                deleteSessionSecret(keychainKey: "supabase_token_expires_at", fallbackKey: SessionFallbackKeys.expiry)
             }
         }
         taskToCancel?.cancel()
@@ -383,10 +457,23 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
         return (token, refresh, expiresIn)
     }
 
+    private func persistSessionSecret(_ value: String, keychainKey: String, fallbackKey: String) {
+        if KeychainManager.set(value, forKey: keychainKey) {
+            UserDefaults.standard.removeObject(forKey: fallbackKey)
+        } else {
+            UserDefaults.standard.set(value, forKey: fallbackKey)
+        }
+    }
+
+    private func deleteSessionSecret(keychainKey: String, fallbackKey: String) {
+        KeychainManager.delete(forKey: keychainKey)
+        UserDefaults.standard.removeObject(forKey: fallbackKey)
+    }
+
     private func clearSessionStorage() {
-        KeychainManager.delete(forKey: "supabase_access_token")
-        KeychainManager.delete(forKey: "supabase_refresh_token")
-        KeychainManager.delete(forKey: "supabase_token_expires_at")
+        deleteSessionSecret(keychainKey: "supabase_access_token", fallbackKey: SessionFallbackKeys.accessToken)
+        deleteSessionSecret(keychainKey: "supabase_refresh_token", fallbackKey: SessionFallbackKeys.refreshToken)
+        deleteSessionSecret(keychainKey: "supabase_token_expires_at", fallbackKey: SessionFallbackKeys.expiry)
         UserDefaults.standard.removeObject(forKey: "supabase_access_token")
     }
 
@@ -506,14 +593,14 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
                     activeRefreshTask = nil
 
                     // Persist inside the state lock so a logout/new login cannot be overwritten by a stale refresh.
-                    KeychainManager.set(parsed.access, forKey: "supabase_access_token")
+                    persistSessionSecret(parsed.access, keychainKey: "supabase_access_token", fallbackKey: SessionFallbackKeys.accessToken)
                     if let newRefresh = parsed.refresh, !newRefresh.isEmpty {
-                        KeychainManager.set(newRefresh, forKey: "supabase_refresh_token")
+                        persistSessionSecret(newRefresh, keychainKey: "supabase_refresh_token", fallbackKey: SessionFallbackKeys.refreshToken)
                     }
                     if let expiry {
-                        KeychainManager.set(String(expiry.timeIntervalSince1970), forKey: "supabase_token_expires_at")
+                        persistSessionSecret(String(expiry.timeIntervalSince1970), keychainKey: "supabase_token_expires_at", fallbackKey: SessionFallbackKeys.expiry)
                     } else {
-                        KeychainManager.delete(forKey: "supabase_token_expires_at")
+                        deleteSessionSecret(keychainKey: "supabase_token_expires_at", fallbackKey: SessionFallbackKeys.expiry)
                     }
                     return true
                 }
@@ -595,6 +682,9 @@ public final class SupabaseService: @unchecked Sendable, SupabaseProviding {
                 await refreshSessionIfNeeded(force: true)
                 applyAuthHeaders(to: &request)
                 (data, response) = try await session.data(for: request)
+            }
+            if (response as? HTTPURLResponse)?.statusCode == 401, !hasRefresh {
+                clearSession(disconnectRealtime: true)
             }
         }
         return (data, response)

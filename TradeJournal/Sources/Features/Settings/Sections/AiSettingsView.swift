@@ -15,16 +15,43 @@ public struct AiSettingsView: View {
     
     public init() {}
     
+    private func effectiveKey(configured: String, fallback: String) -> String {
+        let trimmedConfigured = configured.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedConfigured.isEmpty ? fallback.trimmingCharacters(in: .whitespacesAndNewlines) : trimmedConfigured
+    }
+
+    private var hasCloudFallbackKey: Bool {
+        let config = dataStore.aiSettings
+        return !effectiveKey(configured: config.geminiKey, fallback: AiSettingsConfig.defaultGeminiKey).isEmpty
+            || !effectiveKey(configured: config.groqKey, fallback: AiSettingsConfig.defaultGroqKey).isEmpty
+            || !effectiveKey(configured: config.groqBackupKey, fallback: AiSettingsConfig.defaultGroqBackupKey).isEmpty
+            || !effectiveKey(configured: config.openrouterKey, fallback: AiSettingsConfig.defaultOpenRouterKey).isEmpty
+    }
+
     private var isProviderConfigured: Bool {
+        let config = dataStore.aiSettings
         switch provider {
         case "gemini":
-            return !AiSettingsConfig.defaultGeminiKey.isEmpty
+            return !effectiveKey(configured: config.geminiKey, fallback: AiSettingsConfig.defaultGeminiKey).isEmpty
         case "groq":
-            return !AiSettingsConfig.defaultGroqKey.isEmpty
+            return !effectiveKey(configured: config.groqKey, fallback: AiSettingsConfig.defaultGroqKey).isEmpty
+                || !effectiveKey(configured: config.groqBackupKey, fallback: AiSettingsConfig.defaultGroqBackupKey).isEmpty
         case "openrouter":
-            return !AiSettingsConfig.defaultOpenRouterKey.isEmpty
+            return !effectiveKey(configured: config.openrouterKey, fallback: AiSettingsConfig.defaultOpenRouterKey).isEmpty
+        case "openai":
+            return !config.openaiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case "anthropic":
+            return !config.anthropicKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case "github":
+            return !config.githubKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case "custom":
+            return !config.customEndpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case "ensemble":
+            return !effectiveKey(configured: config.groqKey, fallback: AiSettingsConfig.defaultGroqKey).isEmpty
+                || !effectiveKey(configured: config.groqBackupKey, fallback: AiSettingsConfig.defaultGroqBackupKey).isEmpty
+                || !effectiveKey(configured: config.geminiKey, fallback: AiSettingsConfig.defaultGeminiKey).isEmpty
         default:
-            return true
+            return hasCloudFallbackKey
         }
     }
     

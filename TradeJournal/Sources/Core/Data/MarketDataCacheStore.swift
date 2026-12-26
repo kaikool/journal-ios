@@ -50,6 +50,9 @@ public final class MarketDataCacheStore: @unchecked Sendable {
     private var memoryCache: [String: CacheEntry] = [:]
     private var sessionProfileCache: [String: [SessionProfileSnapshot]] = [:]
     private var inFlightTasks: [String: Task<[MarketBar], Error>] = [:]
+    private let diskQueue = DispatchQueue(label: "com.tradejournal.marketdatacache.disk", qos: .utility)
+    private var diskGenerationByKey: [String: UInt64] = [:]
+    private var nextDiskGeneration: UInt64 = 0
     
     private let fileManager = FileManager.default
     private let cacheDirectoryUrl: URL
@@ -108,7 +111,9 @@ public final class MarketDataCacheStore: @unchecked Sendable {
     
     public func getTradeBars(tradeId: String, resolution: String, isClosed: Bool) -> [MarketBar]? {
         let key = "trade_\(tradeId)_\(resolution)"
-        if let bars = getBars(forKey: key, bypassExpiry: isClosed), !bars.isEmpty {
+        // Closed trades are stored as permanent entries, so normal expiry checks still return them
+        // while preventing stale non-permanent entries saved before the trade closed from being reused.
+        if let bars = getBars(forKey: key, bypassExpiry: false), !bars.isEmpty {
             return bars
         }
         // ONLY fallback to TradeReplayCacheStore for fully closed historical trades!
@@ -142,14 +147,16 @@ public final class MarketDataCacheStore: @unchecked Sendable {
     
     public func invalidateTrade(tradeId: String) {
         lock.lock()
+        defer { lock.unlock() }
         for res in ["1m", "5m", "15m", "30m", "1h", "4h", "1d"] {
             let key = "trade_\(tradeId)_\(res)"
             memoryCache.removeValue(forKey: key)
+            nextDiskGeneration += 1
+            diskGenerationByKey[key] = nextDiskGeneration
             let sanitizedKey = key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
             let fileUrl = cacheDirectoryUrl.appendingPathComponent("\(sanitizedKey).json")
             try? fileManager.removeItem(at: fileUrl)
         }
-        lock.unlock()
     }
     
     // MARK: - 3. Symbol Bars Caching (Unified Candle Hub with Sub-slice Reuse)
@@ -328,16 +335,21 @@ public final class MarketDataCacheStore: @unchecked Sendable {
             }
         }
         memoryCache[key] = entry
+        nextDiskGeneration += 1
+        let generation = nextDiskGeneration
+        diskGenerationByKey[key] = generation
         lock.unlock()
         
-        // Asynchronously persist to disk to avoid blocking caller thread
+        // Serialize disk persistence and drop writes that a newer save or invalidation superseded.
         let dir = self.cacheDirectoryUrl
         let sanitizedKey = key.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
-        Task.detached(priority: .utility) {
+        diskQueue.async { [weak self] in
+            guard let self = self, let data = try? JSONEncoder().encode(entry) else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard self.diskGenerationByKey[key] == generation else { return }
             let fileUrl = dir.appendingPathComponent("\(sanitizedKey).json")
-            if let data = try? JSONEncoder().encode(entry) {
-                try? data.write(to: fileUrl, options: [.atomic])
-            }
+            try? data.write(to: fileUrl, options: [.atomic])
         }
     }
     
@@ -345,37 +357,38 @@ public final class MarketDataCacheStore: @unchecked Sendable {
     public func getSessionProfiles(symbol: String) -> [SessionProfileSnapshot]? {
         let clean = symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         lock.lock()
+        defer { lock.unlock() }
         if let cached = sessionProfileCache[clean], !cached.isEmpty {
-            lock.unlock()
             return cached
         }
-        lock.unlock()
-        
         let fileUrl = cacheDirectoryUrl.appendingPathComponent("session_profiles_\(clean).json")
         guard let data = try? Data(contentsOf: fileUrl),
               let decoded = try? JSONDecoder().decode([SessionProfileSnapshot].self, from: data) else {
             return nil
         }
-        
-        lock.lock()
         sessionProfileCache[clean] = decoded
-        lock.unlock()
         return decoded
     }
     
     public func saveSessionProfiles(_ profiles: [SessionProfileSnapshot], symbol: String) {
         guard !profiles.isEmpty else { return }
         let clean = symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let key = "session_profiles_\(clean)"
         lock.lock()
         sessionProfileCache[clean] = profiles
+        nextDiskGeneration += 1
+        let generation = nextDiskGeneration
+        diskGenerationByKey[key] = generation
         lock.unlock()
         
         let dir = self.cacheDirectoryUrl
-        Task.detached(priority: .utility) {
-            let fileUrl = dir.appendingPathComponent("session_profiles_\(clean).json")
-            if let data = try? JSONEncoder().encode(profiles) {
-                try? data.write(to: fileUrl, options: [.atomic])
-            }
+        diskQueue.async { [weak self] in
+            guard let self = self, let data = try? JSONEncoder().encode(profiles) else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard self.diskGenerationByKey[key] == generation else { return }
+            let fileUrl = dir.appendingPathComponent("\(key).json")
+            try? data.write(to: fileUrl, options: [.atomic])
         }
     }
     
@@ -386,10 +399,10 @@ public final class MarketDataCacheStore: @unchecked Sendable {
         memoryCache.removeAll()
         sessionProfileCache.removeAll()
         inFlightTasks.removeAll()
-        lock.unlock()
-        
+        diskGenerationByKey.removeAll()
         try? fileManager.removeItem(at: cacheDirectoryUrl)
         try? fileManager.createDirectory(at: cacheDirectoryUrl, withIntermediateDirectories: true)
+        lock.unlock()
         
         TradeReplayCacheStore.shared.clearAll()
     }

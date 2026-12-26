@@ -241,11 +241,15 @@ public struct ConnectionsSettingsView: View {
     // MARK: - Configuration
 
     private func loadConfigurationIfNeeded() {
-        guard !didLoadConfiguration else { return }
-        didLoadConfiguration = true
         let service = SupabaseService.shared
-        supabaseUrlInput = service.supabaseUrl
-        supabaseKeyInput = service.supabaseAnonKey
+        if !didLoadConfiguration {
+            didLoadConfiguration = true
+            supabaseUrlInput = service.supabaseUrl
+            supabaseKeyInput = service.supabaseAnonKey
+            if email.isEmpty {
+                email = UserDefaults.standard.string(forKey: Self.lastEmailKey) ?? ""
+            }
+        }
         isSignedIn = service.hasAuthenticatedSession
     }
 
@@ -284,6 +288,8 @@ public struct ConnectionsSettingsView: View {
 
     // MARK: - Authentication
 
+    private static let lastEmailKey = "supabase_last_signed_in_email"
+
     private func signInWithEmail() {
         let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedEmail.isEmpty, !password.isEmpty else {
@@ -303,6 +309,7 @@ public struct ConnectionsSettingsView: View {
         Task { @MainActor in
             do {
                 _ = try await SupabaseService.shared.loginWithEmail(email: trimmedEmail, password: passwordValue)
+                UserDefaults.standard.set(trimmedEmail, forKey: Self.lastEmailKey)
                 await completeAuthenticatedSession()
             } catch {
                 isAuthenticating = false

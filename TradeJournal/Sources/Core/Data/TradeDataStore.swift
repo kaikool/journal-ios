@@ -85,6 +85,8 @@ public final class TradeDataStore: ObservableObject {
     internal var isApplyingLoadedSettings = false
     internal var persistenceRecoveryFailed = false
     internal var activeSupabaseSyncTask: Task<Void, Never>? = nil
+    internal let persistenceEnabled: Bool
+    internal let storeId = UUID()
     
     // MARK: - Performance Caching
     internal var _cachedFilteredTrades: [Trade]? = nil
@@ -111,11 +113,19 @@ public final class TradeDataStore: ObservableObject {
     }
     
     internal var persistenceUrl: URL {
+        guard persistenceEnabled else {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("trade_journal_disabled_\(storeId.uuidString).json")
+        }
         let baseDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         return baseDir.appendingPathComponent("trade_journal_store_v1.json")
     }
     
     internal var backupPersistenceUrl: URL {
+        guard persistenceEnabled else {
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("trade_journal_disabled_\(storeId.uuidString).json.bak")
+        }
         let baseDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         return baseDir.appendingPathComponent("trade_journal_store_v1.json.bak")
     }
@@ -127,6 +137,7 @@ public final class TradeDataStore: ObservableObject {
     ///   - loadSynchronously: When true the persisted state is loaded synchronously instead of
     ///     hydrating in the background.
     public init(loadFromDisk: Bool = true, loadSynchronously: Bool = false) {
+        self.persistenceEnabled = loadFromDisk
         self.folders = NotebookEngine.defaultSystemFolders
         if !loadFromDisk {
             isLoaded = true

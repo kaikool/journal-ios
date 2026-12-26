@@ -201,11 +201,13 @@ public enum TradeReconstructionEngine {
         var trips: [Trade] = []
         var keyCollisions: [String: Int] = [:]
         
-// 1. Group by accountId + symbol + importGroup + symbol + importGroup
+// 1. Group by normalized account identity + canonical symbol
         var groups: [String: [(execution: Execution, sequence: Int)]] = [:]
         for (sequence, execution) in executions.enumerated() {
 // Core implementation detail
-            let groupKey = "\(execution.accountId)\u{0000}\(execution.symbol)"
+            let accountIdentity = execution.accountId.normalizedAccountIdentity
+            let canonical = AssetContractEngine.canonicalSymbol(execution.symbol)
+            let groupKey = "\(accountIdentity)\u{0000}\(canonical)"
             groups[groupKey, default: []].append((execution, sequence))
         }
         
@@ -356,6 +358,7 @@ public enum TradeReconstructionEngine {
                                     contractMultiplier: multiplier != 1 ? multiplier : nil,
                                     breakevenThreshold: resolveBreakevenThreshold(
                                         for: activeCycle,
+                                        symbol: symbol,
                                         options: options,
                                         multiplier: multiplier
                                     )
@@ -389,7 +392,7 @@ public enum TradeReconstructionEngine {
                         keyCollisions: &keyCollisions,
                         importGroup: nil,
                         contractMultiplier: multiplier != 1 ? multiplier : nil,
-                        breakevenThreshold: resolveBreakevenThreshold(for: activeCycle, options: options, multiplier: multiplier)
+                        breakevenThreshold: resolveBreakevenThreshold(for: activeCycle, symbol: symbol, options: options, multiplier: multiplier)
                     )
                 )
             }
@@ -407,13 +410,34 @@ public enum TradeReconstructionEngine {
     }
     
     /// Break-even band (net P&L) configured for the journal, in the reporting currency.
-    private static func resolveBreakevenThreshold(for cycle: OpenCycle, options: Options, multiplier: Decimal) -> Decimal {
+    private static func resolveBreakevenThreshold(
+        for cycle: OpenCycle,
+        symbol: String,
+        options: Options,
+        multiplier: Decimal
+    ) -> Decimal {
         let avgEntry = cycle.entryQuantity > 0 ? (cycle.entryNotional / cycle.entryQuantity) : 0
-        return JournalDefaultsEngine.breakevenThreshold(
+        let threshold = JournalDefaultsEngine.breakevenThreshold(
             defaults: options.defaults,
             entryPrice: avgEntry,
             quantity: cycle.entryQuantity,
             multiplier: multiplier
         )
+        // Money mode is already a reporting-currency amount. Percent mode derives a notional in
+        // the instrument's quote currency, so convert it the same way gross P&L is converted.
+        guard options.defaults.breakevenMode == "percent", threshold != 0 else { return threshold }
+        let spec = AssetContractEngine.spec(for: symbol)
+        let reporting = options.context.reportingCurrency
+        let quote = spec.quoteCurrency
+        if quote == reporting { return threshold }
+        if quote == "USDT" && reporting == "USD" { return threshold }
+        if spec.isForex && spec.baseCurrency == reporting && avgEntry != 0 {
+            let price = abs(avgEntry)
+            return price > 0 ? threshold / price : threshold
+        }
+        if let rate = options.context.rateToReporting(currency: quote) {
+            return threshold * rate
+        }
+        return threshold
     }
 }

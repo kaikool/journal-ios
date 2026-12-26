@@ -4,6 +4,38 @@ import Combine
 import UIKit
 #endif
 
+// MARK: - Serialized Remote Write Coordinator
+/// Chains fire-and-forget remote writes per logical entity so an in-flight upsert can never
+/// execute after a subsequent delete and resurrect the deleted row.
+@MainActor
+internal enum RemoteWriteCoordinator {
+    private static var tails: [String: Task<Void, Never>] = [:]
+    private static var tokens: [String: UUID] = [:]
+
+    static func enqueue(
+        key: String,
+        operation: @escaping @MainActor @Sendable () async -> Void
+    ) {
+        let previous = tails[key]
+        let token = UUID()
+        tokens[key] = token
+        let task = Task { @MainActor in
+            if let previous {
+                _ = await previous.value
+            }
+            await operation()
+        }
+        tails[key] = task
+        Task { @MainActor in
+            _ = await task.value
+            if tokens[key] == token {
+                tokens.removeValue(forKey: key)
+                tails.removeValue(forKey: key)
+            }
+        }
+    }
+}
+
 // MARK: - Notebook, Calendar Notes & Attachments Extension
 extension TradeDataStore {
     
@@ -90,8 +122,8 @@ extension TradeDataStore {
         )
         self.notebookNotes = updated
         saveToDisk()
-        Task {
-            if SupabaseService.shared.isConfigured {
+        if SupabaseService.shared.isConfigured {
+            RemoteWriteCoordinator.enqueue(key: "note:\(note.id)") {
                 do {
                     try await SupabaseService.shared.upsertNotes([note])
                 } catch {
@@ -122,8 +154,8 @@ extension TradeDataStore {
         )
         self.notebookNotes = updated
         saveToDisk()
-        Task {
-            if SupabaseService.shared.isConfigured {
+        if SupabaseService.shared.isConfigured {
+            RemoteWriteCoordinator.enqueue(key: "note:\(note.id)") {
                 do {
                     try await SupabaseService.shared.upsertNotes([note])
                 } catch {
@@ -137,16 +169,27 @@ extension TradeDataStore {
     public func deleteNote(id: String) {
         self.notebookNotes = NotebookEngine.deleteNote(id: id, notes: notebookNotes)
         pendingDeletedNoteIds.insert(id)
+        deleteAttachments(ownerType: "note", ownerIds: [id])
         saveToDisk(immediate: true)
-        Task {
-            if SupabaseService.shared.isConfigured {
-                do {
-                    try await SupabaseService.shared.deleteNote(id: id)
-                    pendingDeletedNoteIds.remove(id)
-                    saveToDisk()
-                } catch {
-                    AppLogger.warning("Remote note deletion deferred for \(id): \(error.localizedDescription)")
-                }
+
+        let service = SupabaseService.shared
+        if !service.isConfigured {
+            pendingDeletedNoteIds.remove(id)
+            saveToDisk()
+            return
+        }
+        guard service.hasAuthenticatedSession else {
+            AppLogger.info("Remote note deletion queued until Supabase sign-in for \(id).")
+            return
+        }
+        RemoteWriteCoordinator.enqueue(key: "note:\(id)") { [weak self] in
+            guard let self else { return }
+            do {
+                try await SupabaseService.shared.deleteNote(id: id)
+                self.pendingDeletedNoteIds.remove(id)
+                self.saveToDisk()
+            } catch {
+                AppLogger.warning("Remote note deletion deferred for \(id): \(error.localizedDescription)")
             }
         }
     }
@@ -162,11 +205,13 @@ extension TradeDataStore {
         let jNote = JournalNote(date: date, content: note, updatedAt: Date())
         self.calendarNotes[date] = jNote
         saveToDisk()
-        Task {
-            do {
-                try await SupabaseService.shared.upsertJournalDay(jNote)
-            } catch {
-                AppLogger.warning("Journal day note upload deferred for \(date): \(error.localizedDescription)")
+        if SupabaseService.shared.isConfigured {
+            RemoteWriteCoordinator.enqueue(key: "journal:\(date)") {
+                do {
+                    try await SupabaseService.shared.upsertJournalDay(jNote)
+                } catch {
+                    AppLogger.warning("Journal day note upload deferred for \(date): \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -203,11 +248,13 @@ extension TradeDataStore {
         calendarNotes[note.date] = note
         journalDays[note.date] = note.content
         saveToDisk()
-        Task {
-            do {
-                try await SupabaseService.shared.upsertJournalDay(note)
-            } catch {
-                AppLogger.warning("Calendar note upload deferred for \(note.date): \(error.localizedDescription)")
+        if SupabaseService.shared.isConfigured {
+            RemoteWriteCoordinator.enqueue(key: "journal:\(note.date)") {
+                do {
+                    try await SupabaseService.shared.upsertJournalDay(note)
+                } catch {
+                    AppLogger.warning("Calendar note upload deferred for \(note.date): \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -216,12 +263,25 @@ extension TradeDataStore {
         calendarNotes.removeValue(forKey: date)
         journalDays.removeValue(forKey: date)
         pendingDeletedJournalDates.insert(date)
+        deleteAttachments(ownerType: "day", ownerIds: [date])
         saveToDisk(immediate: true)
-        Task {
+
+        let service = SupabaseService.shared
+        if !service.isConfigured {
+            pendingDeletedJournalDates.remove(date)
+            saveToDisk()
+            return
+        }
+        guard service.hasAuthenticatedSession else {
+            AppLogger.info("Remote calendar note deletion queued until Supabase sign-in for \(date).")
+            return
+        }
+        RemoteWriteCoordinator.enqueue(key: "journal:\(date)") { [weak self] in
+            guard let self else { return }
             do {
                 try await SupabaseService.shared.deleteJournalDay(date: date)
-                pendingDeletedJournalDates.remove(date)
-                saveToDisk()
+                self.pendingDeletedJournalDates.remove(date)
+                self.saveToDisk()
             } catch {
                 AppLogger.warning("Remote calendar note deletion deferred for \(date): \(error.localizedDescription)")
             }
@@ -231,7 +291,13 @@ extension TradeDataStore {
     // MARK: - Attachments Management
     
     public var attachmentsBaseUrl: URL {
-        let baseDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let baseDir: URL
+        if persistenceEnabled {
+            baseDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        } else {
+            baseDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("trade_journal_disabled_attachments_\(storeId.uuidString)")
+        }
         let dir = baseDir.appendingPathComponent("attachments")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
@@ -278,7 +344,7 @@ extension TradeDataStore {
         saveToDisk(immediate: true)
         
         if SupabaseService.shared.isConfigured {
-            Task {
+            RemoteWriteCoordinator.enqueue(key: "attachment:\(attId)") {
                 do {
                     try await SupabaseService.shared.uploadAttachmentFile(
                         storagePath: relativePath,
@@ -314,29 +380,57 @@ extension TradeDataStore {
     }
     
     public func deleteAttachment(id: String) throws {
-        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
-        let att = attachments[index]
-        let fileUrl = attachmentsBaseUrl.appendingPathComponent(att.storagePath)
-        try? FileManager.default.removeItem(at: fileUrl)
-        attachments.remove(at: index)
-        pendingDeletedAttachmentIds.insert(att.id)
-        pendingDeletedAttachmentPaths[att.id] = att.storagePath
+        guard let att = attachments.first(where: { $0.id == id }) else { return }
+        removeAttachmentsAndScheduleRemoteDeletion([att])
+    }
+
+    /// Deletes every local attachment for the given owner type/ids and queues remote cleanup.
+    /// Used when non-trade owners (notes, days, missed trades, prop accounts/entries) are removed.
+    func deleteAttachments(ownerType: String, ownerIds: Set<String>) {
+        guard !ownerIds.isEmpty else { return }
+        let matching = attachments.filter { $0.ownerType == ownerType && ownerIds.contains($0.ownerId) }
+        removeAttachmentsAndScheduleRemoteDeletion(matching)
+    }
+
+    private func removeAttachmentsAndScheduleRemoteDeletion(_ items: [Attachment]) {
+        guard !items.isEmpty else { return }
+        let removedIds = Set(items.map { $0.id })
+        attachments.removeAll { removedIds.contains($0.id) }
+        for att in items {
+            if !att.storagePath.isEmpty {
+                let fileUrl = attachmentsBaseUrl.appendingPathComponent(att.storagePath)
+                try? FileManager.default.removeItem(at: fileUrl)
+            }
+            pendingDeletedAttachmentIds.insert(att.id)
+            pendingDeletedAttachmentPaths[att.id] = att.storagePath
+        }
         saveToDisk(immediate: true)
-        
-        if SupabaseService.shared.isConfigured {
-            Task {
+
+        let service = SupabaseService.shared
+        if !service.isConfigured {
+            for att in items {
+                pendingDeletedAttachmentIds.remove(att.id)
+                pendingDeletedAttachmentPaths.removeValue(forKey: att.id)
+            }
+            saveToDisk()
+            return
+        }
+        guard service.hasAuthenticatedSession else {
+            AppLogger.info("Remote attachment deletion queued until Supabase sign-in for \(items.map(\.id).joined(separator: ",")).")
+            return
+        }
+        for att in items {
+            RemoteWriteCoordinator.enqueue(key: "attachment:\(att.id)") { [weak self] in
+                guard let self else { return }
                 do {
-                    try await SupabaseService.shared.deleteAttachmentRecord(id: att.id)
                     if !att.storagePath.isEmpty {
-                        do {
-                            try await SupabaseService.shared.deleteAttachmentFile(storagePath: att.storagePath)
-                        } catch {
-                            AppLogger.warning("Remote attachment file deletion deferred for \(att.id): \(error.localizedDescription)")
-                        }
+                        try await SupabaseService.shared.deleteAttachmentFile(storagePath: att.storagePath)
                     }
-                    pendingDeletedAttachmentIds.remove(att.id)
-                    pendingDeletedAttachmentPaths.removeValue(forKey: att.id)
-                    saveToDisk()
+                    try await SupabaseService.shared.deleteAttachmentRecord(id: att.id)
+                    // Keep both tombstones until the storage object and row delete both succeed.
+                    self.pendingDeletedAttachmentIds.remove(att.id)
+                    self.pendingDeletedAttachmentPaths.removeValue(forKey: att.id)
+                    self.saveToDisk()
                 } catch {
                     AppLogger.warning("Remote attachment deletion deferred for \(att.id): \(error.localizedDescription)")
                 }

@@ -8,6 +8,9 @@ public final class TradeReplayCacheStore: @unchecked Sendable {
     
     private let lock = NSLock()
     private var memoryCache: [String: [MarketBar]] = [:]
+    private let diskQueue = DispatchQueue(label: "com.tradejournal.tradereplaycache.disk", qos: .utility)
+    private var diskGenerationByKey: [String: UInt64] = [:]
+    private var nextDiskGeneration: UInt64 = 0
     
     private let fileManager = FileManager.default
     private let cacheDirectoryUrl: URL
@@ -60,15 +63,20 @@ public final class TradeReplayCacheStore: @unchecked Sendable {
         let key = cacheKey(tradeId: tradeId, resolution: resolution)
         lock.lock()
         memoryCache[key] = bars
+        nextDiskGeneration += 1
+        let generation = nextDiskGeneration
+        diskGenerationByKey[key] = generation
         lock.unlock()
         
-        // Save to disk asynchronously so we never block the UI thread
+        // Serialize disk writes and ignore snapshots superseded by a newer save/invalidation.
         let dir = self.cacheDirectoryUrl
-        Task.detached(priority: .utility) {
+        diskQueue.async { [weak self] in
+            guard let self = self, let data = try? JSONEncoder().encode(bars) else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard self.diskGenerationByKey[key] == generation else { return }
             let fileUrl = dir.appendingPathComponent("\(key).json")
-            if let data = try? JSONEncoder().encode(bars) {
-                try? data.write(to: fileUrl, options: [.atomic])
-            }
+            try? data.write(to: fileUrl, options: [.atomic])
         }
     }
     
@@ -100,22 +108,21 @@ public final class TradeReplayCacheStore: @unchecked Sendable {
     public func clearAll() {
         lock.lock()
         memoryCache.removeAll()
-        lock.unlock()
+        diskGenerationByKey.removeAll()
         try? fileManager.removeItem(at: cacheDirectoryUrl)
         try? fileManager.createDirectory(at: cacheDirectoryUrl, withIntermediateDirectories: true)
+        lock.unlock()
     }
 
     public func invalidateTrade(tradeId: String) {
         let resolutions = ["5m", "1m", "3m", "15m", "30m", "1h", "4h", "1d", "1w"]
         lock.lock()
-        var keys: [String] = []
+        defer { lock.unlock() }
         for res in resolutions {
             let key = cacheKey(tradeId: tradeId, resolution: res)
-            keys.append(key)
             memoryCache.removeValue(forKey: key)
-        }
-        lock.unlock()
-        for key in keys {
+            nextDiskGeneration += 1
+            diskGenerationByKey[key] = nextDiskGeneration
             let fileUrl = cacheDirectoryUrl.appendingPathComponent("\(key).json")
             try? fileManager.removeItem(at: fileUrl)
         }

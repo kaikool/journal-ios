@@ -46,7 +46,7 @@ public final class MarketDataService: Sendable {
             return (providerTag, cached)
         }
         
-        let coalescingKey = "trade_\(trade.id)_\(resolution)"
+        let coalescingKey = "trade_\(trade.id)_\(resolution)_\(isClosed ? "closed" : "open")_\(effectiveForceRefresh ? "force" : "cached")_\(provider)_\(config.oandaEnvironment)"
         
         do {
             let fetchedBars = try await MarketDataCacheStore.shared.runCoalesced(key: coalescingKey) { [self] in
@@ -162,7 +162,7 @@ public final class MarketDataService: Sendable {
             "1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1d": "D", "d1": "D"
         ]
         let granularity = granularityMap[resolution] ?? "M15"
-        let countClamped = max(1, min(500, count))
+        let countClamped = max(1, min(5000, count))
         
         guard var components = URLComponents(string: "\(base)/v3/instruments/\(normalized)/candles") else {
             throw URLError(.badURL)
@@ -257,7 +257,7 @@ public final class MarketDataService: Sendable {
         }
         
         let canonicalFetchCount = max(count, 100)
-        let coalescingKey = "sym_\(cleanSymbol)_\(resolution)"
+        let coalescingKey = "sym_\(cleanSymbol)_\(resolution)_\(canonicalFetchCount)_\(forceRefresh ? "force" : "cached")_\(provider)_\(config.oandaEnvironment)"
         
         do {
             let fetchedBars = try await MarketDataCacheStore.shared.runCoalesced(key: coalescingKey) { [self] in

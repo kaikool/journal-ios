@@ -44,7 +44,14 @@ extension SupabaseService {
             return (false, "Cannot connect to Project URL: \(error.localizedDescription). Please check your network connection or URL.")
         }
         
-        // Check PostgREST API access and schema presence
+        // Refresh an expired access token before probing PostgREST. RLS is per authenticated user,
+        // so probing table endpoints with only the anon key would return 401/42501 permission denied.
+        await refreshSessionIfNeeded()
+        guard let jwt = accessToken?.trimmingCharacters(in: .whitespacesAndNewlines), !jwt.isEmpty else {
+            return (true, "Supabase URL and Anon Key are valid. Sign in to enable cloud sync.")
+        }
+
+        // Check PostgREST API access and schema presence using the authenticated session
         guard let restUrl = URL(string: "\(baseUrl)/rest/v1/accounts?select=id&limit=1") else {
             return (false, "PostgREST URL is not properly formatted.")
         }
@@ -53,11 +60,7 @@ extension SupabaseService {
         restReq.httpMethod = "GET"
         restReq.timeoutInterval = 10
         restReq.setValue(anonKey, forHTTPHeaderField: "apikey")
-        if let jwt = accessToken?.trimmingCharacters(in: .whitespacesAndNewlines), !jwt.isEmpty {
-            restReq.setValue("Bearer \(jwt)", forHTTPHeaderField: "Authorization")
-        } else {
-            restReq.setValue(nil, forHTTPHeaderField: "Authorization")
-        }
+        restReq.setValue("Bearer \(jwt)", forHTTPHeaderField: "Authorization")
         
         do {
             let (restData, restResp) = try await session.data(for: restReq)
@@ -73,8 +76,13 @@ extension SupabaseService {
                     return (true, "URL and Anon Key authenticated successfully! Database is missing 'accounts' table (Code 42P01). Click 'Copy Schema SQL' and execute in Supabase SQL Editor.")
                 }
                 return (false, "'accounts' table not found: \(err?.message ?? "HTTP 404")")
-            } else if restHttp.statusCode == 403 {
-                return (true, "URL and Anon Key authenticated successfully! Row Level Security (RLS) is active. Please add RLS policies to allow access.")
+            } else if restHttp.statusCode == 401 || restHttp.statusCode == 403 {
+                let err = try? JSONDecoder().decode(PostgrestErrorPayload.self, from: restData)
+                let detail = err?.message ?? String(data: restData, encoding: .utf8) ?? "HTTP \(restHttp.statusCode)"
+                if restHttp.statusCode == 401 {
+                    return (true, "Supabase URL and Anon Key are valid, but your session needs to be refreshed. Sign in again to sync.")
+                }
+                return (false, "PostgREST blocked access to 'accounts' (HTTP \(restHttp.statusCode)): \(detail). Check RLS policies and table grants for the authenticated role.")
             } else {
                 let bodyStr = String(data: restData, encoding: .utf8) ?? ""
                 return (false, "PostgREST returned HTTP \(restHttp.statusCode): \(bodyStr)")

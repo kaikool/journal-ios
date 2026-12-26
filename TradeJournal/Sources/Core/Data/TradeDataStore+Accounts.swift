@@ -30,7 +30,7 @@ extension TradeDataStore {
         var inactiveIds = Set<String>()
         for p in propAccounts {
             let s = p.status.rawValue.lowercased()
-            let isActive = (s == "active" || s == "funded" || s == "open")
+            let isActive = !p.archived && (s == "active" || s == "funded" || s == "open")
             let candidates = [
                 p.id,
                 p.journalAccountId ?? "",
@@ -275,6 +275,10 @@ extension TradeDataStore {
         objectWillChange.send()
         let updatedAcc = accounts[idx]
         Task {
+            guard SupabaseService.shared.isConfigured,
+                  !pendingDeletedAccountIds.contains(id),
+                  !pendingDeletedAccountIds.contains(where: { $0.isEquivalentAccountId(to: id) }),
+                  accounts.contains(where: { $0.id == id }) else { return }
             do {
                 try await SupabaseService.shared.upsertAccounts([updatedAcc])
             } catch {
@@ -319,6 +323,11 @@ extension TradeDataStore {
         let relatedReceiptIds = Set(propReceipts.filter { relatedPropEntryIds.contains($0.payoutId) }.map(\.id))
 
         deleteLocalAttachments(forTradeKeys: tradeKeys)
+        for key in tradeKeys {
+            MarketDataCacheStore.shared.invalidateTrade(tradeId: key)
+            AICoachSessionStore.shared.clear(key: key)
+            TradeReplayCacheStore.shared.invalidateTrade(tradeId: key)
+        }
         accounts.removeAll { $0.id == targetId }
         trades.removeAll { tradeKeys.contains($0.key) }
         for fill in affectedExecs where !fill.contentHash.isEmpty {
@@ -334,6 +343,7 @@ extension TradeDataStore {
         pendingDeletedExecutionIds.formUnion(execIds)
         pendingDeletedPropAccountIds.formUnion(relatedPropAccountIds)
         pendingDeletedPropEntryIds.formUnion(relatedPropEntryIds)
+        refreshActiveAccountCache()
         if selectedAccountId == targetId || selectedAccountId == id {
             selectedAccountId = mostRecentActiveAccount?.id ?? visibleAccounts.first?.id ?? accounts.first?.id ?? "all"
         }
@@ -341,6 +351,7 @@ extension TradeDataStore {
         saveToDisk(immediate: true)
         objectWillChange.send()
         Task {
+            guard SupabaseService.shared.isConfigured else { return }
             do {
                 try await SupabaseService.shared.deleteAccount(id: targetId)
                 pendingDeletedAccountIds.remove(targetId)

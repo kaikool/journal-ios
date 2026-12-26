@@ -111,9 +111,13 @@ public enum PropFirmEngine {
     public static func receivedPayout(id: String, receipts: [PropReceiptItem]) -> Int64 {
         receipts.reduce(0) { sum, row in
             guard !row.voided && row.payoutId == id else { return sum }
-            let signed = row.kind == "reversal" ? -row.amountMinor : row.amountMinor
+            let signed = normalizedKind(row.kind) == "reversal" ? -row.amountMinor : row.amountMinor
             return sum + signed
         }
+    }
+
+    private static func normalizedKind(_ kind: String) -> String {
+        kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
     
     public static func receiptSettlementDate(receipt: PropReceiptItem) -> String? {
@@ -145,7 +149,9 @@ public enum PropFirmEngine {
     static func payoutMatchKey(_ id: String) -> String {
         let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        return canonicalPayoutId(trimmed).cleanAccountId
+        // Preserve broker/provider namespaces (`ctrader_123` != `exness_123`) while canonicalizing
+        // provider payout prefixes (`payout_ctrader_123` -> `ctrader_123`).
+        return canonicalPayoutId(trimmed).normalizedAccountIdentity
     }
     
     /// Exact normalized payout ID comparison (no suffix/contains heuristics).
@@ -160,7 +166,7 @@ public enum PropFirmEngine {
     }
     
     static func isPayoutEntry(_ entry: PropEntryItem) -> Bool {
-        entry.kind == "payout" || entry.category.lowercased() == "payout"
+        normalizedKind(entry.kind) == "payout" || entry.category.lowercased() == "payout"
     }
     
     /// Resolves a receipt's payout reference to a payout entry by exact or normalized ID.
@@ -324,12 +330,13 @@ public enum PropFirmEngine {
         var received: Int64 = 0
         
         for row in rows {
-            if row.kind == "expense" {
+            let kind = normalizedKind(row.kind)
+            if kind == "expense" {
                 spent += row.amountMinor
-            } else if row.kind == "refund" {
+            } else if kind == "refund" {
                 refunds += row.amountMinor
             } else {
-                received += row.amountMinor * (row.kind == "reversal" ? -1 : 1)
+                received += row.amountMinor * (kind == "reversal" ? -1 : 1)
             }
         }
         
@@ -352,9 +359,12 @@ public enum PropFirmEngine {
         _ = try cashSummary(rows: rows)
         var daysMap: [String: Int64] = [:]
         for row in rows {
-            guard let date = row.date else { continue }
-            let mult: Int64 = (row.kind == "expense" || row.kind == "reversal") ? -1 : 1
-            daysMap[date, default: 0] += row.amountMinor * mult
+            // Undated movements still contribute to cashSummary; keep them in a leading
+            // undated bucket so the final cumulative timeline point matches the summary net.
+            let bucket = row.date ?? ""
+            let kind = normalizedKind(row.kind)
+            let mult: Int64 = (kind == "expense" || kind == "reversal") ? -1 : 1
+            daysMap[bucket, default: 0] += row.amountMinor * mult
         }
         let sortedDates = daysMap.keys.sorted()
         var runningNet: Int64 = 0
@@ -377,7 +387,7 @@ public enum PropFirmEngine {
         let fallback = derivedFirmCurrency(entries: entries, accounts: accounts)
         
         func signedAmount(_ receipt: PropReceiptItem) -> Int64 {
-            receipt.kind.lowercased() == "reversal" ? -receipt.amountMinor : receipt.amountMinor
+            normalizedKind(receipt.kind) == "reversal" ? -receipt.amountMinor : receipt.amountMinor
         }
         
         var mapped = activePayoutEntries.map { entry -> PayoutProgressResult in
@@ -443,7 +453,7 @@ public enum PropFirmEngine {
             // A reversal-only (or fully reversed) standalone group must not synthesize a positive payout.
             guard actual > 0 else { continue }
             let grossReceipts = group.reduce(Int64(0)) { partial, receipt in
-                partial + (receipt.kind.lowercased() == "reversal" ? 0 : max(0, receipt.amountMinor))
+                partial + (normalizedKind(receipt.kind) == "reversal" ? 0 : max(0, receipt.amountMinor))
             }
             let expected = max(actual, grossReceipts)
             let metadataEntry = matchingPayoutEntry(payoutId: first.payoutId, entries: entries)

@@ -1,6 +1,42 @@
 import Foundation
 import Combine
 
+final class SupabaseSyncRunTracker: @unchecked Sendable {
+    static let shared = SupabaseSyncRunTracker()
+    private let lock = NSLock()
+    private var currentRunID: UUID?
+
+    func begin() -> UUID {
+        lock.lock()
+        defer { lock.unlock() }
+        let id = UUID()
+        currentRunID = id
+        return id
+    }
+
+    /// Returns true while this run is still the active one.
+    func isCurrent(_ id: UUID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return currentRunID == id
+    }
+
+    /// Returns true when this run is still the active one and should clear shared task state.
+    func finish(_ id: UUID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard currentRunID == id else { return false }
+        currentRunID = nil
+        return true
+    }
+
+    func reset() {
+        lock.lock()
+        defer { lock.unlock() }
+        currentRunID = nil
+    }
+}
+
 // MARK: - Remote Synchronization Extension
 extension TradeDataStore {
     
@@ -42,23 +78,28 @@ extension TradeDataStore {
             if !isBackground {
                 isSyncing = true
                 await active.value
-                isSyncing = false
+                if activeSupabaseSyncTask == nil {
+                    isSyncing = false
+                }
             } else {
                 await active.value
             }
             return
         }
 
+        let runID = SupabaseSyncRunTracker.shared.begin()
         let task = Task<Void, Never> { @MainActor [weak self] in
             guard let self else { return }
-            await self.performSupabaseSync(isBackground: isBackground)
+            await self.performSupabaseSync(isBackground: isBackground, runID: runID)
         }
         activeSupabaseSyncTask = task
         await task.value
-        activeSupabaseSyncTask = nil
+        if SupabaseSyncRunTracker.shared.finish(runID) {
+            activeSupabaseSyncTask = nil
+        }
     }
 
-    private func performSupabaseSync(isBackground: Bool) async {
+    private func performSupabaseSync(isBackground: Bool, runID: UUID) async {
         if !isBackground {
             await MainActor.run {
                 self.isSyncing = true
@@ -66,7 +107,7 @@ extension TradeDataStore {
             }
         }
         defer {
-            if !isBackground {
+            if !isBackground && SupabaseSyncRunTracker.shared.isCurrent(runID) {
                 self.isSyncing = false
             }
         }
@@ -97,27 +138,28 @@ extension TradeDataStore {
             await AIAdvisorMemoryEngine.shared.syncWithRemote()
         }
 
-        if Task.isCancelled {
+        if Task.isCancelled || !SupabaseSyncRunTracker.shared.isCurrent(runID) {
             if !isBackground {
-                await MainActor.run { self.isSyncing = false }
+                await MainActor.run {
+                    if SupabaseSyncRunTracker.shared.isCurrent(runID) {
+                        self.isSyncing = false
+                    }
+                }
             }
             return
         }
 
         let totalRecords = ctx.accountsCount + ctx.tradesCount + ctx.executionsCount + ctx.propCount
-        if totalRecords > 0 {
-            deduplicateAndCleanAccounts()
-            if isBackground {
-                performSaveToDiskAsync()
-            } else {
-                saveToDisk(immediate: true)
-            }
-        } else if !isBackground {
+        deduplicateAndCleanAccounts()
+        if isBackground {
+            performSaveToDiskAsync()
+        } else {
             saveToDisk(immediate: true)
         }
 
         if !isBackground {
             await MainActor.run {
+                guard SupabaseSyncRunTracker.shared.isCurrent(runID) else { return }
                 if totalRecords > 0 {
                     var summary = "Supabase sync successful: Downloaded \(ctx.accountsCount) accounts, \(ctx.tradesCount) trades, \(ctx.executionsCount) executions, \(ctx.propCount) prop accounts."
                     if !ctx.warnings.isEmpty {

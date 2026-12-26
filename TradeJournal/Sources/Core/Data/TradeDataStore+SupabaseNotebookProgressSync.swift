@@ -33,7 +33,30 @@ extension TradeDataStore {
                 var uploadedRecords: [Attachment] = []
                 for att in newLocalAttachments {
                     let fileUrl = attachmentsBaseUrl.appendingPathComponent(att.storagePath)
-                    if let data = try? Data(contentsOf: fileUrl) {
+                    guard let data = try? Data(contentsOf: fileUrl) else {
+                        AppLogger.warning("Supabase attachment file missing locally for \(att.id); skipping record upload.")
+                        continue
+                    }
+                    do {
+                        try await SupabaseService.shared.uploadAttachmentFile(
+                            storagePath: att.storagePath,
+                            data: data,
+                            mime: att.mime
+                        )
+                    } catch {
+                        if Self.isCancellation(error) { return false }
+                        AppLogger.warning("Supabase attachment file upload failed for \(att.id): \(error.localizedDescription)")
+                        continue
+                    }
+                    uploadedRecords.append(att)
+                }
+                for att in changedLocalAttachments {
+                    if let remote = remoteById[att.id], remote.storagePath != att.storagePath {
+                        let fileUrl = attachmentsBaseUrl.appendingPathComponent(att.storagePath)
+                        guard let data = try? Data(contentsOf: fileUrl) else {
+                            AppLogger.warning("Supabase moved attachment file missing locally for \(att.id); skipping record upload.")
+                            continue
+                        }
                         do {
                             try await SupabaseService.shared.uploadAttachmentFile(
                                 storagePath: att.storagePath,
@@ -42,27 +65,8 @@ extension TradeDataStore {
                             )
                         } catch {
                             if Self.isCancellation(error) { return false }
-                            AppLogger.warning("Supabase attachment file upload failed for \(att.id): \(error.localizedDescription)")
+                            AppLogger.warning("Supabase moved attachment file upload failed for \(att.id): \(error.localizedDescription)")
                             continue
-                        }
-                    }
-                    uploadedRecords.append(att)
-                }
-                for att in changedLocalAttachments {
-                    if let remote = remoteById[att.id], remote.storagePath != att.storagePath {
-                        let fileUrl = attachmentsBaseUrl.appendingPathComponent(att.storagePath)
-                        if let data = try? Data(contentsOf: fileUrl) {
-                            do {
-                                try await SupabaseService.shared.uploadAttachmentFile(
-                                    storagePath: att.storagePath,
-                                    data: data,
-                                    mime: att.mime
-                                )
-                            } catch {
-                                if Self.isCancellation(error) { return false }
-                                AppLogger.warning("Supabase moved attachment file upload failed for \(att.id): \(error.localizedDescription)")
-                                continue
-                            }
                         }
                     }
                     uploadedRecords.append(att)

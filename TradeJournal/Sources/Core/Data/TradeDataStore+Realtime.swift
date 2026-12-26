@@ -190,6 +190,9 @@ extension TradeDataStore {
         if !isMT5BackedAccount(trade.accountId) {
             rebuildAccount(accountId: trade.accountId)
         }
+        MarketDataCacheStore.shared.invalidateTrade(tradeId: key)
+        AICoachSessionStore.shared.clear(key: key)
+        TradeReplayCacheStore.shared.invalidateTrade(tradeId: key)
         invalidatePerformanceCaches()
         lastSyncDate = Date()
         performSaveToDiskAsync()

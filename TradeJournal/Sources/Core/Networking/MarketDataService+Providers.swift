@@ -345,10 +345,65 @@ extension MarketDataService {
             }
         }()
         
-        let maxSpan = granSeconds * 4000.0
-        let clampedFrom = (to.timeIntervalSince(from) > maxSpan) ? to.addingTimeInterval(-maxSpan) : from
-        
-        let fromStr = Formatters.iso8601String(from: clampedFrom)
+        // OANDA allows at most 5000 candles per request. Chunk the range into <=5000-bar pages
+        // (4999-bar span + includeFirst yields at most 5000 inclusive candles) and cap total pages.
+        let pageBarLimit = 5000.0
+        let pageSpan = granSeconds * (pageBarLimit - 1.0)
+        let maxPages = 20
+        let maxCoveredSpan = pageSpan * Double(maxPages)
+
+        let effectiveFrom: Date
+        if to.timeIntervalSince(from) > maxCoveredSpan {
+            effectiveFrom = to.addingTimeInterval(-maxCoveredSpan)
+            AppLogger.warning("OANDA range for \(normalized) \(resolution) exceeds \(maxPages) pages; capped to the most recent \(Int(maxCoveredSpan / granSeconds)) bars.")
+        } else {
+            effectiveFrom = from
+        }
+
+        guard effectiveFrom < to else {
+            let bars = try await fetchOandaBarsPage(
+                normalized: normalized,
+                base: base,
+                apiKey: apiKey,
+                from: effectiveFrom,
+                to: to,
+                granularity: granularity
+            )
+            return validateBars(bars)
+        }
+
+        var collected: [MarketBar] = []
+        var cursor = effectiveFrom
+        var pageIndex = 0
+        while pageIndex < maxPages && cursor < to {
+            if Task.isCancelled { throw CancellationError() }
+            let chunkEnd = min(cursor.addingTimeInterval(pageSpan), to)
+            let page = try await fetchOandaBarsPage(
+                normalized: normalized,
+                base: base,
+                apiKey: apiKey,
+                from: cursor,
+                to: chunkEnd,
+                granularity: granularity
+            )
+            collected.append(contentsOf: page)
+            pageIndex += 1
+            if chunkEnd >= to { break }
+            cursor = chunkEnd
+        }
+
+        return validateBars(collected)
+    }
+
+    private func fetchOandaBarsPage(
+        normalized: String,
+        base: String,
+        apiKey: String,
+        from: Date,
+        to: Date,
+        granularity: String
+    ) async throws -> [MarketBar] {
+        let fromStr = Formatters.iso8601String(from: from)
         let toStr = Formatters.iso8601String(from: to)
         
         guard var components = URLComponents(string: "\(base)/v3/instruments/\(normalized)/candles") else {
@@ -424,7 +479,7 @@ extension MarketDataService {
             ))
         }
         
-        return validateBars(bars)
+        return bars
     }
     
     internal func parseOandaDate(_ str: String) -> Date? {
