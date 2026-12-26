@@ -135,7 +135,9 @@ public struct AccountsManagerView: View {
             isPresented: $showDeleteAlert,
             presenting: accountToDelete,
             title: { _ in "Delete Account" },
-            message: { acc in "This will remove “\(acc.name)” and unlink its associated trades from your device." }
+            // The dialog states the real scope: the trades, executions, attachments and prop-firm records of
+            // the account are deleted on the device and in the cloud, not merely unlinked.
+            message: { acc in "This permanently deletes “\(acc.name)” together with its trades, executions, attachments and prop-firm records, on this device and in the cloud." }
         ) { acc in
             dataStore.deleteAccount(id: acc.id)
         }

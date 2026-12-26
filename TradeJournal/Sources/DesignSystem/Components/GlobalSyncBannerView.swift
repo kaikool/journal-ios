@@ -9,6 +9,7 @@ public struct GlobalSyncBannerView: View {
     @State private var dismissTimer: Task<Void, Never>? = nil
     @State private var isDismissed: Bool = false
     @State private var isSpinnerActive: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init() {}
 
@@ -110,6 +111,8 @@ public struct GlobalSyncBannerView: View {
         )
         .transition(.move(edge: .top).combined(with: .opacity))
         .onAppear {
+            // Reduce Motion: the icon stays still and only the text reports progress.
+            if reduceMotion { return }
             // This view only exists while a sync runs, so `isSyncing` is already true when it is
             // built and never changes under it: an `.animation(_:value:)` keyed on it never fires
             // and the icon stays still. The rotation is started here instead (AppSkeleton idiom).

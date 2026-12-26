@@ -106,7 +106,9 @@ public enum SharedChartCanvas {
         fullWidth: CGFloat,
         symbol: String,
         isManualPriceScale: Bool,
-        autoBadgeCenter: CGPoint
+        autoBadgeCenter: CGPoint,
+        // With no bars the price range is a placeholder; its labels must not read as real prices.
+        hasData: Bool = true
     ) -> some View {
         let levels = 4
         return ZStack(alignment: .topLeading) {
@@ -130,11 +132,13 @@ public enum SharedChartCanvas {
                 }
                 .stroke(AppColors.border.opacity(0.18), style: StrokeStyle(lineWidth: 0.8, dash: [2, 4]))
 
-                Text(Formatters.price(Decimal(price), symbol: symbol))
-                    .font(AppTypography.captionMicro)
-                    .foregroundColor(AppColors.secondaryText.opacity(0.8))
-                    .frame(width: 50, alignment: .leading)
-                    .position(x: width + 28, y: clampedY)
+                if hasData {
+                    Text(Formatters.price(Decimal(price), symbol: symbol))
+                        .font(AppTypography.captionMicro)
+                        .foregroundColor(AppColors.secondaryText.opacity(0.8))
+                        .frame(width: 50, alignment: .leading)
+                        .position(x: width + 28, y: clampedY)
+                }
             }
 
             Text("A")

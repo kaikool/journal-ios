@@ -103,7 +103,13 @@ public struct CandleChartView: View {
                         }
                         .onChange(of: visibleBars.count) { _, _ in
                             if !visibleBars.isEmpty {
-                                viewport.resetViewport(barsCount: visibleBars.count, plotWidth: viewport.currentPlotWidth, defaultVisibleBars: defaultVisibleBars)
+                                if viewport.didInitializeViewport {
+                                    // Appended bars keep the zoom level and the manual price scale the user set.
+                                    viewport.followBarCountChange(barsCount: visibleBars.count, plotWidth: viewport.currentPlotWidth, defaultVisibleBars: defaultVisibleBars)
+                                } else {
+                                    viewport.didInitializeViewport = true
+                                    viewport.resetViewport(barsCount: visibleBars.count, plotWidth: viewport.currentPlotWidth, defaultVisibleBars: defaultVisibleBars)
+                                }
                             }
                         }
                 }
@@ -226,7 +232,8 @@ public struct CandleChartView: View {
                 fullWidth: size.width,
                 symbol: trade.symbol,
                 isManualPriceScale: viewport.isManualPriceScale,
-                autoBadgeCenter: CGPoint(x: m.plotWidth + 44, y: m.plotHeight - 10)
+                autoBadgeCenter: CGPoint(x: m.plotWidth + 44, y: m.plotHeight - 10),
+                hasData: !visibleBars.isEmpty
             )
 
             if !showRSI {
@@ -423,17 +430,22 @@ public struct CandleChartView: View {
     }
 
     // MARK: - 4. RSI Sub-Window View & Plot
+    // RSI, its EMA and its WMA are derived once per distinct bar window. Every access below used to
+    // recompute them from the first bar, several times per drawn frame while panning and zooming.
+    @State private var rsiSeriesCache = RSISeriesCache()
+    
     private var rsiSeries: [Double?] {
         let reference = allBars.isEmpty ? visibleBars : allBars
-        return MomentumEngine.computeRSISeries(bars: reference, period: 14)
+        return rsiSeriesCache.rsi(for: reference)
     }
-
+    
     private var visibleRsi: [Double?] {
         Array(rsiSeries.prefix(visibleBars.count))
     }
-
+    
     private var rsiEma9Series: [Double?] {
-        MomentumEngine.computeEMA(series: rsiSeries, period: 9)
+        let reference = allBars.isEmpty ? visibleBars : allBars
+        return rsiSeriesCache.ema9(for: reference)
     }
 
     private var visibleRsiEma9: [Double?] {
@@ -441,7 +453,8 @@ public struct CandleChartView: View {
     }
 
     private var rsiWma45Series: [Double?] {
-        MomentumEngine.computeWMA(series: rsiSeries, period: 45)
+        let reference = allBars.isEmpty ? visibleBars : allBars
+        return rsiSeriesCache.wma45(for: reference)
     }
 
     private var visibleRsiWma45: [Double?] {
@@ -570,5 +583,55 @@ public struct CandleChartView: View {
                 .frame(width: 5, height: 5)
                 .position(x: x, y: y)
         }
+    }
+}
+
+/// Memoises the RSI series and its two moving averages for one bar window.
+/// Bars are value types that arrive in a fresh array on every refresh, so the window is identified
+/// by its count and its first and last timestamps rather than by array identity.
+private final class RSISeriesCache {
+    private struct WindowKey: Equatable {
+        let count: Int
+        let firstTimestamp: Int64?
+        let lastTimestamp: Int64?
+    }
+
+    private var key: WindowKey?
+    private var rsiValues: [Double?] = []
+    private var ema9Values: [Double?] = []
+    private var wma45Values: [Double?] = []
+
+    private func load(_ bars: [MarketBar]) {
+        let newKey = WindowKey(
+            count: bars.count,
+            firstTimestamp: bars.first?.timestamp,
+            lastTimestamp: bars.last?.timestamp
+        )
+        guard newKey != key else { return }
+        key = newKey
+        if bars.isEmpty {
+            rsiValues = []
+            ema9Values = []
+            wma45Values = []
+            return
+        }
+        rsiValues = MomentumEngine.computeRSISeries(bars: bars, period: 14)
+        ema9Values = MomentumEngine.computeEMA(series: rsiValues, period: 9)
+        wma45Values = MomentumEngine.computeWMA(series: rsiValues, period: 45)
+    }
+
+    func rsi(for bars: [MarketBar]) -> [Double?] {
+        load(bars)
+        return rsiValues
+    }
+
+    func ema9(for bars: [MarketBar]) -> [Double?] {
+        load(bars)
+        return ema9Values
+    }
+
+    func wma45(for bars: [MarketBar]) -> [Double?] {
+        load(bars)
+        return wma45Values
     }
 }

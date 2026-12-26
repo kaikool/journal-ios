@@ -10,6 +10,8 @@ public struct YourDataSettingsView: View {
     @State private var showWipeConfirmation: Bool = false
     @State private var isWipingSupabase: Bool = false
     @State private var supabaseSyncStatus: String? = nil
+    @State private var exportError: String? = nil
+    @State private var showExportError: Bool = false
     
     public init() {}
     
@@ -106,6 +108,11 @@ public struct YourDataSettingsView: View {
         ) {
             wipeSupabaseData()
         }
+        .appInfoAlert(
+            isPresented: $showExportError,
+            title: "Export failed",
+            message: exportError ?? "The file could not be written."
+        )
     }
     
     // MARK: - Actions
@@ -163,7 +170,15 @@ public struct YourDataSettingsView: View {
             let defaults: JournalDefaults
             let currencyConversion: CurrencyConversion
             let marketConnections: MarketConnectionConfig
-            let aiSettings: AiSettingsConfig
+            // Every collection TradeDataStore persists belongs in the "complete" backup.
+            let playbooks: [Playbook]
+            let playbookAssessments: [PlaybookRuleAssessment]
+            let calendarNotes: [String: JournalNote]
+            let journalDays: [String: String]
+            let missedTrades: [MissedTrade]
+            let progressRules: [ProgressRule]
+            let progressChecks: [ProgressCheck]
+            // aiSettings is deliberately left out: it holds the provider API keys, and this file leaves the device.
         }
         
         let backup = FullBackup(
@@ -182,7 +197,13 @@ public struct YourDataSettingsView: View {
             defaults: dataStore.defaults,
             currencyConversion: dataStore.currencyConversion,
             marketConnections: dataStore.marketConnections,
-            aiSettings: dataStore.aiSettings
+            playbooks: dataStore.playbooks,
+            playbookAssessments: dataStore.playbookAssessments,
+            calendarNotes: dataStore.calendarNotes,
+            journalDays: dataStore.journalDays,
+            missedTrades: dataStore.missedTrades,
+            progressRules: dataStore.progressRules,
+            progressChecks: dataStore.progressChecks
         )
         
         let encoder = JSONEncoder()
@@ -199,6 +220,9 @@ public struct YourDataSettingsView: View {
             self.showExportSheet = true
         } catch {
             AppLogger.error("Failed to export full backup JSON: \(error.localizedDescription)")
+            // The share sheet never opens on failure, so the reason has to be told instead of logged only.
+            exportError = "The JSON backup could not be written: \(error.localizedDescription)"
+            showExportError = true
         }
     }
     
@@ -212,6 +236,8 @@ public struct YourDataSettingsView: View {
             self.showExportSheet = true
         } catch {
             AppLogger.error("Failed to export trades CSV: \(error.localizedDescription)")
+            exportError = "The trades CSV could not be written: \(error.localizedDescription)"
+            showExportError = true
         }
     }
 }

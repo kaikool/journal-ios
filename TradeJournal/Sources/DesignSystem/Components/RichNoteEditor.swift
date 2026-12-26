@@ -129,13 +129,8 @@ public struct RichNoteEditor: View {
             }
         }
         .onChange(of: text) { _, newText in
-            if !hasUserManuallyToggled && initialPreviewMode == nil {
-                let hadContent = !previousText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                let hasContentNow = !newText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if !hadContent && hasContentNow {
-                    isPreviewMode = true
-                }
-            }
+            // The editor stays in the mode the user is in. Jumping to the preview the moment the first
+            // character landed removed the text view (and the keyboard) under the user on every new note.
             previousText = newText
         }
     }

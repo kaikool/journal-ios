@@ -14,6 +14,9 @@ public struct ImportStatementView: View {
     @State private var previewAccountId: String? = nil
     @State private var isImportSuccess = false
     @State private var successCount = 0
+    @State private var importError: String? = nil
+    @State private var isParsing: Bool = false
+    @State private var parsingTask: Task<Void, Never>? = nil
     
     public init() {}
 
@@ -120,6 +123,31 @@ public struct ImportStatementView: View {
                             .padding(.bottom, 4)
                         }
                         .frame(maxWidth: .infinity)
+                    }
+                    
+                    // Read / pick problems are shown, not only logged: nothing else tells the user why nothing happened.
+                    if let importError = importError {
+                        cardContainer {
+                            HStack(spacing: 12) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundColor(AppColors.loss)
+                                Text(importError)
+                                    .font(AppTypography.caption)
+                                    .foregroundColor(AppColors.loss)
+                            }
+                        }
+                    }
+                    
+                    if isParsing {
+                        cardContainer {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Parsing statement...")
+                                    .font(AppTypography.caption)
+                                    .foregroundColor(AppColors.secondaryText)
+                                AppSkeleton(height: 10)
+                                AppSkeleton(height: 10)
+                            }
+                        }
                     }
                     
                     // Success Banner
@@ -303,10 +331,14 @@ public struct ImportStatementView: View {
                     loadFile(at: url)
                 case .failure(let error):
                     AppLogger.error("Failed to pick file", error: error)
+                    importError = "The file could not be picked: \(error.localizedDescription)"
                 }
             }
         }
         .background(AppColors.background)
+        .onDisappear {
+            parsingTask?.cancel()
+        }
         .onChange(of: dataStore.selectedAccountId) { _, _ in
             // A preview is stamped with the account selected at parse time: never commit it to another account.
             isImportSuccess = false
@@ -320,16 +352,37 @@ public struct ImportStatementView: View {
     }
     
     private func loadFile(at url: URL) {
-        guard url.startAccessingSecurityScopedResource() else { return }
-        defer { url.stopAccessingSecurityScopedResource() }
-        
-        do {
-            let content = try String(contentsOf: url, encoding: .utf8)
-            importedFileName = url.lastPathComponent
-            csvContent = content
-            generatePreview(content)
-        } catch {
-            AppLogger.error("Failed to read file", error: error)
+        guard url.startAccessingSecurityScopedResource() else {
+            importError = "The file could not be opened. Choose it again from the Files app."
+            return
+        }
+        importError = nil
+        parsingTask?.cancel()
+        isParsing = true
+        // Reading a large statement and parsing it run off the main thread so the screen stays responsive.
+        parsingTask = Task.detached(priority: .userInitiated) {
+            let outcome: Result<(name: String, text: String), Error> = Result {
+                let text = try String(contentsOf: url, encoding: .utf8)
+                return (url.lastPathComponent, text)
+            }
+            url.stopAccessingSecurityScopedResource()
+            await MainActor.run {
+                guard !Task.isCancelled else { return }
+                isParsing = false
+                switch outcome {
+                case .success(let file):
+                    importedFileName = file.name
+                    csvContent = file.text
+                    generatePreview(file.text)
+                case .failure(let error):
+                    AppLogger.error("Failed to read file", error: error)
+                    importedFileName = nil
+                    csvContent = ""
+                    previewResult = nil
+                    previewAccountId = nil
+                    importError = "The file could not be read as text. Export the statement as a UTF-8 CSV and try again."
+                }
+            }
         }
     }
     
@@ -344,16 +397,31 @@ public struct ImportStatementView: View {
         guard !dataStore.isSyncedAccount(accountId) else {
             previewResult = nil
             previewAccountId = nil
+            isParsing = false
             return
         }
         previewAccountId = accountId
-        previewResult = StandardCSVImporter.preview(
-            csvText: content,
-            accountId: accountId,
-            existingHashes: dataStore.existingHashesForSelectedAccount,
-            timeZone: importTimeZone,
-            legacyTimeZone: env.currentTimeZone
-        )
+        // The previous preview is cleared first: it belongs to the previously selected account and
+        // must not stay confirmable while the new one is still being parsed.
+        previewResult = nil
+        let legacyTimeZone = env.currentTimeZone
+        let existingHashes = dataStore.existingHashesForSelectedAccount
+        parsingTask?.cancel()
+        isParsing = true
+        parsingTask = Task.detached(priority: .userInitiated) {
+            let preview = StandardCSVImporter.preview(
+                csvText: content,
+                accountId: accountId,
+                existingHashes: existingHashes,
+                timeZone: importTimeZone,
+                legacyTimeZone: legacyTimeZone
+            )
+            await MainActor.run {
+                guard !Task.isCancelled else { return }
+                previewResult = preview
+                isParsing = false
+            }
+        }
     }
     
     private func commitImport(_ usable: [Execution]) {

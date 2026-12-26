@@ -41,6 +41,8 @@ public struct PropFirmLedgerView: View {
     @State var selectedAccountForNextPhase: PropAccountItem? = nil
     @State var itemToVoid: (id: String, isEntry: Bool)? = nil
     @State var voidReason: String = ""
+    @State var ledgerError: String? = nil
+    @State var showLedgerError: Bool = false
     
     public init() {}
     
@@ -184,7 +186,8 @@ public struct PropFirmLedgerView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(AppColors.background)
         .sheet(isPresented: $showNewAccountSheet) {
-            NewPropAccountSheet(defaultCurrency: selectedCurrency) { newAcc in
+            // `displayCurrency` resolves the "ALL" filter to a real currency, so a new account is never stamped "ALL".
+            NewPropAccountSheet(defaultCurrency: displayCurrency) { newAcc in
                 dataStore.savePropAccount(item: newAcc, reason: "Create new account")
             }
             .presentationDetents([.medium, .large])
@@ -220,7 +223,8 @@ public struct PropFirmLedgerView: View {
                 .presentationCornerRadius(28)
         }
         .sheet(isPresented: $showNewEntrySheet) {
-            NewPropEntrySheet(accounts: filteredAccounts, defaultCurrency: selectedCurrency) { newEntry in
+            // `displayCurrency` resolves the "ALL" filter to a real currency, so amounts convert through a real code.
+            NewPropEntrySheet(accounts: filteredAccounts, defaultCurrency: displayCurrency) { newEntry in
                 dataStore.savePropEntry(item: newEntry, reason: "Record transaction")
             }
             .presentationDetents([.medium, .large])
@@ -229,7 +233,12 @@ public struct PropFirmLedgerView: View {
         }
         .sheet(item: $selectedPayoutForReceipt) { payout in
             AddReceiptSheet(payout: payout) { receipt in
-                try? dataStore.addPropReceipt(item: receipt, reason: "Payout receipt settlement")
+                do {
+                    try dataStore.addPropReceipt(item: receipt, reason: "Payout receipt settlement")
+                } catch {
+                    ledgerError = error.localizedDescription
+                    showLedgerError = true
+                }
             }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
@@ -258,7 +267,12 @@ public struct PropFirmLedgerView: View {
             onVoid: {
                 if let target = itemToVoid {
                     if target.isEntry {
-                        try? dataStore.voidPropEntry(id: target.id, voided: true, reason: voidReason.isEmpty ? "Void transaction" : voidReason)
+                        do {
+                            try dataStore.voidPropEntry(id: target.id, voided: true, reason: voidReason.isEmpty ? "Void transaction" : voidReason)
+                        } catch {
+                            ledgerError = error.localizedDescription
+                            showLedgerError = true
+                        }
                     }
                     itemToVoid = nil
                     voidReason = ""
@@ -274,6 +288,12 @@ public struct PropFirmLedgerView: View {
                 }
             },
             onCancel: { itemToVoid = nil; voidReason = "" }
+        )
+        // Ledger writes report their failure instead of leaving the row unchanged without an explanation.
+        .appInfoAlert(
+            isPresented: $showLedgerError,
+            title: "Prop firm ledger",
+            message: ledgerError ?? "The change could not be saved."
         )
         .onAppear {
             if !availableCurrencies.contains(selectedCurrency), let first = availableCurrencies.first {

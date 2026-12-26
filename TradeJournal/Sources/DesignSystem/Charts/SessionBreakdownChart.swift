@@ -10,14 +10,16 @@ public struct SessionBreakdownChart: View {
     @State private var selectedSession: String? = nil
     @State private var lastHapticSession: String? = nil
     @State private var animProgress: Double = 0.0
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public init(sessions: [BucketStats], currency: String = "USD") {
         self.sessions = sessions
         self.currency = currency
     }
     
+    // Every session is shown, off-hours included: leaving it out made the card total differ from the account total.
     private var displaySessions: [BucketStats] {
-        sessions.filter { $0.key != TradingSession.offHours.rawValue && $0.key.lowercased() != "off-hours" }
+        sessions
     }
     
     private var activeBucket: BucketStats? {
@@ -156,7 +158,10 @@ public struct SessionBreakdownChart: View {
                     .frame(height: 160)
                     .onAppear {
                         guard animProgress == 0.0 else { return }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        // Under Reduce Motion the bars are drawn in their final state, with no sweep.
+                        if reduceMotion {
+                            animProgress = 1.0
+                        } else {
                             withAnimation(AppAnimations.chartEntrance) {
                                 animProgress = 1.0
                             }

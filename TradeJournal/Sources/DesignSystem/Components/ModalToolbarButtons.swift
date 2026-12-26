@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Standardized Modal Action Buttons adhering 1:1 to the Shell Header design system.
 /// Every modal in the application uses these buttons for 100% unified visual hierarchy:
-/// - 32pt height standardized touch targets
+/// - 44x44pt hit targets (Apple HIG minimum) drawn as 32pt pods and capsules
 /// - Identical typography (`12.5pt`, `.semibold`, `.rounded`)
 /// - Identical Emerald Brand Capsule for primary actions (`Done`, `Save`, `Create`)
 /// - Identical 32x32 Circular Pods for icon actions (`xmark`, `trash`, `edit`, `back`)
@@ -36,7 +36,9 @@ public struct ModalDismissButton: View {
                     .font(AppTypography.actionButtonCompact)
                     .foregroundColor(AppColors.secondaryText)
             }
-            .contentShape(Circle())
+            // 44x44pt hit target around the 32pt pod (Apple HIG minimum); the pod keeps its size.
+            .padding(6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
         .accessibilityLabel("Close")
@@ -68,7 +70,9 @@ public struct ModalBackButton: View {
                     .font(AppTypography.actionButtonCompact)
                     .foregroundColor(AppColors.primaryText)
             }
-            .contentShape(Circle())
+            // 44x44pt hit target around the 32pt pod (Apple HIG minimum); the pod keeps its size.
+            .padding(6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
         .accessibilityLabel("Back")
@@ -111,6 +115,9 @@ public struct ModalDeleteButton: View {
                     Capsule()
                         .stroke(AppColors.loss.opacity(0.3), lineWidth: 0.8)
                 )
+                // 44pt-tall hit target around the 32pt capsule; the capsule keeps its height.
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
             } else {
                 ZStack {
                     Circle()
@@ -124,7 +131,9 @@ public struct ModalDeleteButton: View {
                         .font(AppTypography.actionButtonCompact)
                         .foregroundColor(AppColors.loss)
                 }
-                .contentShape(Circle())
+                // 44x44pt hit target around the 32pt pod (Apple HIG minimum); the pod keeps its size.
+                .padding(6)
+                .contentShape(Rectangle())
             }
         }
         .buttonStyle(ApplePressableButtonStyle())
@@ -165,6 +174,9 @@ public struct ModalPrimaryButton: View {
             .background(isEnabled ? AppColors.brand : AppColors.secondaryBackground)
             .clipShape(Capsule())
             .shadow(color: isEnabled ? AppColors.brand.opacity(0.3) : .clear, radius: 3, x: 0, y: 1)
+            // 44pt-tall hit target around the 32pt capsule; the capsule keeps its height.
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
         .disabled(!isEnabled)
@@ -196,6 +208,9 @@ public struct ModalSecondaryButton: View {
                 .overlay(
                     Capsule().stroke(AppColors.border.opacity(0.6), lineWidth: 0.8)
                 )
+                // 44pt-tall hit target around the 32pt capsule; the capsule keeps its height.
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
     }
@@ -232,7 +247,9 @@ public struct ModalIconButton: View {
                     .font(AppTypography.actionButtonCompact)
                     .foregroundColor(color)
             }
-            .contentShape(Circle())
+            // 44x44pt hit target around the 32pt pod (Apple HIG minimum); the pod keeps its size.
+            .padding(6)
+            .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
         .accessibilityLabel(label.isEmpty ? icon : label)

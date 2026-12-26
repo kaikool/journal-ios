@@ -79,7 +79,8 @@ extension PropFirmEngine {
             amountMinor: Int64
         )] = []
         
-        let accountMap = Dictionary(uniqueKeysWithValues: existingAccounts.map { ($0.id, $0) })
+        // `uniqueKeysWithValues` traps on a repeated account id; merging keeps the import alive on odd data.
+        let accountMap = Dictionary(existingAccounts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         
         for (index, row) in records.enumerated() {
             let kind = row["kind"] ?? ""

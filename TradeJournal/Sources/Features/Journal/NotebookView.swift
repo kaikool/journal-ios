@@ -30,6 +30,8 @@ public struct NotebookView: View {
     
     @State private var noteToDelete: NotebookNote? = nil
     @State private var showDeleteNoteAlert: Bool = false
+    @State private var notebookError: String? = nil
+    @State private var showNotebookError: Bool = false
     
     public init() {}
     
@@ -113,7 +115,13 @@ public struct NotebookView: View {
             confirmTitle: "Delete folder"
         ) {
             if let folder = folderToDelete {
-                try? dataStore.deleteFolder(id: folder.id)
+                // A failed delete is reported instead of leaving the folder in place without explanation.
+                do {
+                    try dataStore.deleteFolder(id: folder.id)
+                } catch {
+                    notebookError = "The folder could not be deleted: \(error.localizedDescription)"
+                    showNotebookError = true
+                }
                 if selectedFolderId == folder.id {
                     selectedFolderId = NotebookEngine.systemFolderMyNotes
                 }
@@ -130,6 +138,11 @@ public struct NotebookView: View {
                 noteToDelete = nil
             }
         }
+        .appInfoAlert(
+            isPresented: $showNotebookError,
+            title: "Notebook",
+            message: notebookError ?? "The change could not be saved."
+        )
     }
     
     // MARK: - Search Bar
@@ -275,8 +288,11 @@ public struct NotebookView: View {
         let targetFolder = selectedFolderId == NotebookEngine.systemFolderAll
             ? NotebookEngine.systemFolderMyNotes
             : selectedFolderId
-        if let newNote = try? dataStore.createNote(folderId: targetFolder, title: "", content: "") {
-            editingNote = newNote
+        do {
+            editingNote = try dataStore.createNote(folderId: targetFolder, title: "", content: "")
+        } catch {
+            notebookError = "The note could not be created: \(error.localizedDescription)"
+            showNotebookError = true
         }
     }
     

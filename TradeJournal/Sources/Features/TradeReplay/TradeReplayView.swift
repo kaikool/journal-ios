@@ -274,6 +274,8 @@ public struct TradeReplayView: View {
     // MARK: - Replay Actions & Data Loading
     private func loadMarketCandles() async {
         stopTimer()
+        // The timer is gone, so the control must stop offering "Pause" while nothing plays.
+        isPlaying = false
 
         let isOpenTrade = (trade.status == .open || trade.closedAt == nil)
 
@@ -298,12 +300,15 @@ public struct TradeReplayView: View {
         candleErrorMessage = ""
 
         do {
+            let requestedResolution = selectedResolution
             let (_, fetchedBars) = try await AppServices.current.marketData.fetchBarsForTrade(
                 trade: trade,
                 config: TradeDataStore.shared.marketConnections,
                 resolution: selectedResolution.rawValue,
                 forceRefresh: isOpenTrade
             )
+            // A superseded load (timeframe switched, view gone) must not write its bars over the newer ones.
+            guard !Task.isCancelled, requestedResolution == selectedResolution else { return }
 
             if !fetchedBars.isEmpty {
                 // Auto-align broker server timezone offset and trim to replay window
@@ -353,7 +358,7 @@ public struct TradeReplayView: View {
             bars: simulated,
             resolution: selectedResolution
         )
-        persistExcursionsIfCalculated(self.excursionEstimate)
+        // Simulated bars are an illustration: their excursions are never stored on the trade as if measured.
     }
 
     private func persistExcursionsIfCalculated(_ estimate: ExcursionEstimate?) {

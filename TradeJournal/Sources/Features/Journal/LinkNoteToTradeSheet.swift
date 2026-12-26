@@ -13,6 +13,8 @@ public struct LinkNoteToTradeSheet: View {
     public var onUnlinked: (() -> Void)?
     
     @State private var searchText: String = ""
+    @State private var linkError: String? = nil
+    @State private var showLinkError: Bool = false
     
     public init(
         noteId: String,
@@ -95,6 +97,14 @@ public struct LinkNoteToTradeSheet: View {
                                     NativeHaptics.lightImpact()
                                     linkTrade(trade)
                                 }
+                                // A tap gesture is invisible to VoiceOver as a control: give the row a button
+                                // trait, a spoken summary and an activation action.
+                                .accessibilityElement(children: .combine)
+                                .accessibilityLabel("\(trade.symbol) \(trade.direction == .short ? "sell" : "buy"), entry \(Formatters.price(trade.avgEntry)), \(Formatters.currency(trade.netPnl))")
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityAction {
+                                    linkTrade(trade)
+                                }
                                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                                 .listRowBackground(isLinked ? AppColors.secondaryBackground.opacity(0.4) : Color.clear)
                         }
@@ -118,12 +128,16 @@ public struct LinkNoteToTradeSheet: View {
                 }
             }
         }
+        .appInfoAlert(
+            isPresented: $showLinkError,
+            title: "Link trade",
+            message: linkError ?? "The note could not be updated."
+        )
     }
     
     private func tradeRow(_ trade: Trade, isLinked: Bool) -> some View {
-        let df = DateFormatter()
-        df.dateFormat = "MM/dd HH:mm"
-        df.timeZone = .current
+        // One shared formatter on the configured display time zone instead of a new DateFormatter per row.
+        let openedAt = Formatters.formatDateTime(trade.openedAt, timeZone: AppEnvironment.shared.currentTimeZone)
         
         return HStack(spacing: 8) {
             Text(trade.symbol)
@@ -141,7 +155,7 @@ public struct LinkNoteToTradeSheet: View {
                 .foregroundColor(AppColors.secondaryText)
                 .lineLimit(1)
             
-            Text(df.string(from: trade.openedAt))
+            Text(openedAt)
                 .font(AppTypography.captionMicro)
                 .foregroundColor(AppColors.secondaryText.opacity(0.8))
                 .lineLimit(1)
@@ -164,7 +178,14 @@ public struct LinkNoteToTradeSheet: View {
     
     private func linkTrade(_ trade: Trade) {
         let ticket = trade.executionIds.first ?? trade.id
-        try? dataStore.patchNote(id: noteId, tradeKey: .some(trade.key))
+        // A failed link must be reported; the sheet stays open so the user can retry or pick another trade.
+        do {
+            try dataStore.patchNote(id: noteId, tradeKey: .some(trade.key))
+        } catch {
+            linkError = "The trade could not be linked to this note: \(error.localizedDescription)"
+            showLinkError = true
+            return
+        }
         
         let commitments = AIAdvisorMemoryEngine.shared.activeCommitments
         if let matching = commitments.first(where: {
@@ -182,7 +203,13 @@ public struct LinkNoteToTradeSheet: View {
     }
     
     private func unlinkTrade() {
-        try? dataStore.patchNote(id: noteId, tradeKey: .some(nil))
+        do {
+            try dataStore.patchNote(id: noteId, tradeKey: .some(nil))
+        } catch {
+            linkError = "The trade could not be unlinked from this note: \(error.localizedDescription)"
+            showLinkError = true
+            return
+        }
         onUnlinked?()
         dismiss()
     }

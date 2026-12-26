@@ -30,7 +30,8 @@ public struct GaugeView: View {
     private let size: CGFloat
     
     @State private var animatedRatio: Double = 0.0
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public init(value: Double?, label: String, size: CGFloat = 68) {
         self.value = value
         self.label = label
@@ -97,7 +98,10 @@ public struct GaugeView: View {
         .accessibilityLabel("\(label): \(value == nil ? "no data" : String(format: "%.1f%%", targetRatio * 100))")
         .onAppear {
             guard animatedRatio == 0.0 && targetRatio > 0 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            // Under Reduce Motion the gauge is drawn in its final state, with no sweep.
+            if reduceMotion {
+                animatedRatio = targetRatio
+            } else {
                 withAnimation(AppAnimations.chartEntrance) {
                     animatedRatio = targetRatio
                 }

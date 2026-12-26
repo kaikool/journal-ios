@@ -19,6 +19,8 @@ public struct TradesListView: View {
     @State private var statusFilter: TradeStatusFilter = .all
     @State private var selectedTrade: Trade? = nil
     @State private var tradeForAICoach: Trade? = nil
+    @State private var tradeToDelete: Trade? = nil
+    @State private var showDeleteTradeAlert: Bool = false
     
     public init() {}
     
@@ -48,7 +50,8 @@ public struct TradesListView: View {
     
     private var filteredTrades: [Trade] {
         let q = (env.isSearchActive ? env.searchQuery : searchText).trimmingCharacters(in: .whitespaces).lowercased()
-        let key = "\(dataStore.selectedTimeRange.rawValue)_\(statusFilter.rawValue)_\(q)_\(dataStore.selectedAccountId)_\(dataStore.filteredTrades.count)_\(dataStore.cacheVersion)"
+        // The display time zone takes part in the key: day bucketing changes with it while the store data does not.
+        let key = "\(dataStore.selectedTimeRange.rawValue)_\(statusFilter.rawValue)_\(q)_\(dataStore.selectedAccountId)_\(dataStore.filteredTrades.count)_\(dataStore.cacheVersion)_\(env.currentTimeZone.identifier)"
         if cache.lastFilterKey == key {
             return cache.lastFilteredTrades
         }
@@ -85,7 +88,8 @@ public struct TradesListView: View {
     }
     
     private var overviewMetrics: TradeMetrics {
-        let key = "\(dataStore.selectedTimeRange.rawValue)_\(dataStore.selectedAccountId)_\(dataStore.filteredTrades.count)_\(dataStore.cacheVersion)"
+        // The display time zone takes part in the key: day bucketing changes with it while the store data does not.
+        let key = "\(dataStore.selectedTimeRange.rawValue)_\(dataStore.selectedAccountId)_\(dataStore.filteredTrades.count)_\(dataStore.cacheVersion)_\(env.currentTimeZone.identifier)"
         if cache.lastMetricsKey == key, let m = cache.lastMetrics {
             return m
         }
@@ -113,6 +117,20 @@ public struct TradesListView: View {
             await Task {
                 await dataStore.performGlobalSync()
             }.value
+        }
+        .appConfirmationAlert(
+            isPresented: $showDeleteTradeAlert,
+            title: "Delete this trade?",
+            message: "The trade and its executions, rule assessments and attachments will be permanently removed from this device and Supabase.",
+            confirmTitle: "Delete"
+        ) {
+            if let trade = tradeToDelete {
+                guard !dataStore.isSyncedTrade(trade) else { return }
+                withAnimation(AppAnimations.springStandard) {
+                    dataStore.deleteTrade(key: trade.key)
+                }
+            }
+            tradeToDelete = nil
         }
         .background(AppColors.background)
         .sheet(isPresented: $showAddTradeSheet) {
@@ -324,11 +342,11 @@ public struct TradesListView: View {
                             Label(isTradeOpen ? "Live Position Coach" : "Post-Trade AI Audit", systemImage: isTradeOpen ? "bolt.fill" : "sparkles")
                         }
                         if !dataStore.isSyncedTrade(trade) {
+                            // Deleting removes the trade with its executions and attachments for good:
+                            // it goes through a confirmation like the same action on the detail screen.
                             Button(role: .destructive) {
-                                guard !dataStore.isSyncedTrade(trade) else { return }
-                                withAnimation(AppAnimations.springStandard) {
-                                    dataStore.deleteTrade(key: trade.key)
-                                }
+                                tradeToDelete = trade
+                                showDeleteTradeAlert = true
                             } label: {
                                 Label("Delete Trade", systemImage: "trash")
                             }
@@ -368,7 +386,7 @@ private struct TradeTerminalRow: View {
     
     private var dateDisplay: String {
         let d = trade.closedAt ?? trade.openedAt
-        let time = Formatters.formatTime(d)
+        let time = Formatters.formatTime(d, timeZone: env.currentTimeZone)
         let date = Formatters.dateOnly(d, timeZone: env.currentTimeZone)
         return "\(time) · \(date)"
     }

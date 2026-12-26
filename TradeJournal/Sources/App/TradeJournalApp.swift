@@ -3,6 +3,7 @@ import SwiftUI
 public struct RootTabView: View {
     @EnvironmentObject private var env: AppEnvironment
     @Environment(\.colorScheme) private var systemColorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     
     private var isDark: Bool {
         (env.colorScheme ?? systemColorScheme) == .dark
@@ -45,6 +46,8 @@ public struct RootTabView: View {
                         SettingsView()
                     }
                 }
+                // iPad: the content stays a readable centred column instead of a phone layout stretched edge to edge.
+                .frame(maxWidth: horizontalSizeClass == .regular ? 760 : .infinity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transaction { transaction in
                     transaction.animation = nil
@@ -67,6 +70,9 @@ public struct RootTabView: View {
             InteractiveDrawerOverlay()
         }
         .preferredColorScheme(env.colorScheme)
+        // Text follows the user's size setting up to the largest non-accessibility step: many rows and
+        // controls have fixed heights, and the accessibility steps would truncate their labels.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .onAppear {
             env.applyReportingCurrency(TradeDataStore.shared.currencyConversion.reportingCurrency)
         }

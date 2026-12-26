@@ -20,7 +20,8 @@ public struct TimeHeatmapView: View {
     }
     
     private var displayHours: [BucketStats] {
-        let existingMap = Dictionary(uniqueKeysWithValues: hours.map { ($0.key, $0) })
+        // `uniqueKeysWithValues` traps on a repeated hour key; merging keeps the chart alive on odd input.
+        let existingMap = Dictionary(hours.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         return (0..<24).map { h in
             let key = String(format: "%02d", h)
             if let stat = existingMap[key] {

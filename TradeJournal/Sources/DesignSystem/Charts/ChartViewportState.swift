@@ -92,6 +92,27 @@ public struct ChartViewportState {
         return (minP: minVal - pad, maxP: maxVal + pad)
     }
 
+    /// Keeps the zoom level and the manual price scale when bars are appended (live feed, replay step).
+    /// Only the pan offset is re-clamped, and a viewport that sat on the newest bars keeps following them.
+    public mutating func followBarCountChange(barsCount: Int, plotWidth: CGFloat, defaultVisibleBars: Int) {
+        let pw = max(10, plotWidth)
+        let effectiveZoom = max(0.25, min(6.0, zoomScale))
+        let slotCount = max(6.0, Double(defaultVisibleBars) / Double(effectiveZoom))
+        let stepX = pw / CGFloat(max(1.0, slotCount))
+        let rightSpace = max(stepX * 6.0, pw * 0.45)
+
+        func minOffset(forCount count: Int) -> CGFloat {
+            min(0, pw - (CGFloat(max(0, count)) * stepX + rightSpace))
+        }
+
+        let wasFollowingLatest = panOffset >= minOffset(forCount: barsCount - 1) - 0.5
+        if wasFollowingLatest {
+            panOffset = minOffset(forCount: barsCount)
+        } else {
+            panOffset = min(stepX * 2.0, max(minOffset(forCount: barsCount), panOffset))
+        }
+    }
+
     public mutating func resetViewport(barsCount: Int, plotWidth: CGFloat, defaultVisibleBars: Int) {
         let pw = max(10, plotWidth)
         zoomScale = 1.0

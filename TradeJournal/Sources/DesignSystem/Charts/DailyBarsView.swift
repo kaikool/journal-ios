@@ -84,7 +84,8 @@ public struct DailyBarsView: View {
     @State private var selectedDateObj: Date? = nil
     @State private var lastHapticDate: String? = nil
     @State private var animProgress: Double = 0.0
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public init(
         data: [DailyBarDatum],
         currency: String = "USD",
@@ -296,7 +297,10 @@ public struct DailyBarsView: View {
                 .frame(height: height)
                 .onAppear {
                     guard animProgress == 0.0 else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    // Under Reduce Motion the chart is drawn in its final state, with no sweep.
+                    if reduceMotion {
+                        animProgress = 1.0
+                    } else {
                         withAnimation(AppAnimations.chartEntrance) {
                             animProgress = 1.0
                         }

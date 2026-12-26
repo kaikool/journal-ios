@@ -273,15 +273,16 @@ public struct ConnectionsSettingsView: View {
                 configMessage = "Configuration was rejected."
                 return
             }
-            let result = try? await service.pingConnection()
             isSavingConfig = false
             isSignedIn = service.hasAuthenticatedSession
-            if let result {
+            // A failed connection test is a failure, never reported as a clean "Configuration saved."
+            do {
+                let result = try await service.pingConnection()
                 configIsError = !result.success
-                configMessage = result.message
-            } else {
-                configIsError = false
-                configMessage = "Configuration saved."
+                configMessage = result.success ? result.message : "Saved, but the connection test failed: \(result.message)"
+            } catch {
+                configIsError = true
+                configMessage = "Saved, but the connection test failed: \(error.localizedDescription)"
             }
         }
     }

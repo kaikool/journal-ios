@@ -10,7 +10,8 @@ public struct DrawdownChart: View {
     @State private var selectedDate: Date? = nil
     @State private var lastHapticPointId: String? = nil
     @State private var animProgress: Double = 0.0
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public init(points: [EquityPointItem], height: CGFloat = 88) {
         self.points = points
         self.height = height
@@ -61,13 +62,14 @@ public struct DrawdownChart: View {
                 
                 if let active = activePoint {
                     let activeVal = (active.drawdown as NSDecimalNumber).doubleValue * 100.0
-                    Text(String(format: "-%.1f%%", activeVal))
+                    // Zero drawdown reads "0.0%", never "-0.0%".
+                    Text(activeVal <= 0 ? "0.0%" : String(format: "-%.1f%%", activeVal))
                         .font(AppTypography.statValue)
                         .monospacedDigit()
                         .foregroundColor(AppColors.loss)
                         .lineLimit(1)
                 } else {
-                    Text(String(format: "Max -%.1f%%", maxDrawdownPct))
+                    Text(maxDrawdownPct <= 0 ? "Max 0.0%" : String(format: "Max -%.1f%%", maxDrawdownPct))
                         .font(AppTypography.statValue)
                         .monospacedDigit()
                         .foregroundColor(AppColors.loss)
@@ -145,7 +147,10 @@ public struct DrawdownChart: View {
                 .frame(height: height)
                 .onAppear {
                     guard animProgress == 0.0 else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    // Under Reduce Motion the chart is drawn in its final state, with no sweep.
+                    if reduceMotion {
+                        animProgress = 1.0
+                    } else {
                         withAnimation(AppAnimations.chartEntrance) {
                             animProgress = 1.0
                         }

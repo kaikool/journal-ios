@@ -10,7 +10,8 @@ public struct WeekdayChart: View {
     @State private var selectedDay: String? = nil
     @State private var lastHapticDay: String? = nil
     @State private var animProgress: Double = 0.0
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public init(weekdays: [BucketStats], currency: String = "USD") {
         self.weekdays = weekdays
         self.currency = currency
@@ -140,7 +141,10 @@ public struct WeekdayChart: View {
                     .frame(height: 160)
                     .onAppear {
                         guard animProgress == 0.0 else { return }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        // Under Reduce Motion the chart is drawn in its final state, with no sweep.
+                        if reduceMotion {
+                            animProgress = 1.0
+                        } else {
                             withAnimation(AppAnimations.chartEntrance) {
                                 animProgress = 1.0
                             }

@@ -10,6 +10,8 @@ public struct MissedTradesView: View {
     @State private var showArchived: Bool = false
     @State private var showAddSheet: Bool = false
     @State private var editingTrade: MissedTrade? = nil
+    @State private var missedTradeToDelete: MissedTrade? = nil
+    @State private var showDeleteMissedTradeAlert: Bool = false
     
     public init() {}
     
@@ -52,6 +54,18 @@ public struct MissedTradesView: View {
         }
         .refreshable {
             await dataStore.performGlobalSync()
+        }
+        // The record and its attachments are removed for good, so the context-menu action asks first.
+        .appConfirmationAlert(
+            isPresented: $showDeleteMissedTradeAlert,
+            title: "Delete this missed trade?",
+            message: "The missed trade and its attachments will be permanently removed.",
+            confirmTitle: "Delete"
+        ) {
+            if let trade = missedTradeToDelete {
+                dataStore.deleteMissedTrade(id: trade.id)
+            }
+            missedTradeToDelete = nil
         }
         .onReceive(env.$requestNewMissedTrade) { requested in
             if requested {
@@ -150,7 +164,8 @@ public struct MissedTradesView: View {
             }
             
             Button(role: .destructive) {
-                dataStore.deleteMissedTrade(id: trade.id)
+                missedTradeToDelete = trade
+                showDeleteMissedTradeAlert = true
             } label: {
                 Label("Delete", systemImage: "trash")
             }

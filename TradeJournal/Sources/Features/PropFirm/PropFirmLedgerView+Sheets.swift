@@ -15,6 +15,7 @@ public struct NewPropAccountSheet: View {
     @State private var program: PropProgram
     @State private var sizeText: String
     @State private var notes: String = ""
+    @State private var sizeError: String? = nil
     
     var onSave: (PropAccountItem) -> Void
     
@@ -66,6 +67,11 @@ public struct NewPropAccountSheet: View {
                     )
                     AppNumericField(text: $sizeText, placeholder: "Account size (\(defaultCurrency))")
                         .keyboardType(.numberPad)
+                    if let sizeError = sizeError {
+                        Text(sizeError)
+                            .font(AppTypography.caption)
+                            .foregroundColor(AppColors.loss)
+                    }
                 }
                 
                 Section("Notes") {
@@ -82,7 +88,19 @@ public struct NewPropAccountSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save") {
                         let today = Formatters.isoDayString(from: Date())
-                        let sizeMinor = (Int64(sizeText) ?? 0) * 100
+                        // A malformed size must be corrected, never silently stored as a zero-sized account.
+                        let trimmedSize = sizeText.trimmingCharacters(in: .whitespaces)
+                        let sizeValue: Int64
+                        if trimmedSize.isEmpty {
+                            sizeValue = 0
+                        } else if let parsed = Int64(trimmedSize), parsed >= 0 {
+                            sizeValue = parsed
+                        } else {
+                            sizeError = "Enter a whole-number account size."
+                            return
+                        }
+                        sizeError = nil
+                        let sizeMinor = sizeValue * 100
                         
                         let acc = PropAccountItem(
                             firm: firm,
@@ -118,15 +136,17 @@ public struct EditPropAccountSheet: View {
     @State private var renewalAmountText: String
     @State private var closedDateText: String
     @State private var showDeleteConfirm: Bool = false
+    @State private var formError: String? = nil
     
     public init(account: PropAccountItem, onSave: @escaping (PropAccountItem) -> Void) {
         self.account = account
         self.onSave = onSave
-        _name = State(initialValue: account.name)
-        _status = State(initialValue: account.status)
-        _notes = State(initialValue: account.notes)
-        _renewalDateText = State(initialValue: account.renewalOn ?? "")
-        _renewalAmountText = State(initialValue: account.renewalMinor.map { String($0 / 100) } ?? "")
+        self._name = State(initialValue: account.name)
+        self._status = State(initialValue: account.status)
+        self._notes = State(initialValue: account.notes)
+        self._renewalDateText = State(initialValue: account.renewalOn ?? "")
+        // Keep the cents of an existing renewal fee: the old integer division dropped them on every edit.
+        self._renewalAmountText = State(initialValue: account.renewalMinor.map { String(describing: Decimal($0) / 100) } ?? "")
         _closedDateText = State(initialValue: account.closedOn ?? "")
     }
     
@@ -159,6 +179,11 @@ public struct EditPropAccountSheet: View {
                 
                 Section("Notes") {
                     AppTextField("Account notes...", text: $notes)
+                    if let formError = formError {
+                        Text(formError)
+                            .font(AppTypography.caption)
+                            .foregroundColor(AppColors.loss)
+                    }
                 }
                 
                 Section {
@@ -182,14 +207,30 @@ public struct EditPropAccountSheet: View {
                         updated.status = status
                         updated.notes = notes
                         let cleanClosed = closedDateText.trimmingCharacters(in: .whitespaces)
-                        updated.closedOn = cleanClosed.isEmpty ? nil : cleanClosed
                         let cleanRenewal = renewalDateText.trimmingCharacters(in: .whitespaces)
-                        updated.renewalOn = cleanRenewal.isEmpty ? nil : cleanRenewal
-                        if let rAmt = Int64(renewalAmountText.trimmingCharacters(in: .whitespaces)) {
-                            updated.renewalMinor = rAmt * 100
-                        } else {
-                            updated.renewalMinor = nil
+                        // Hand-typed dates are rejected here instead of flowing into reminders as malformed keys.
+                        if !cleanClosed.isEmpty, !isValidIsoDay(cleanClosed) {
+                            formError = "Closed date must be a real date written as YYYY-MM-DD."
+                            return
                         }
+                        if !cleanRenewal.isEmpty, !isValidIsoDay(cleanRenewal) {
+                            formError = "Next renewal date must be a real date written as YYYY-MM-DD."
+                            return
+                        }
+                        updated.closedOn = cleanClosed.isEmpty ? nil : cleanClosed
+                        updated.renewalOn = cleanRenewal.isEmpty ? nil : cleanRenewal
+                        
+                        // A decimal fee such as 49.99 parses through the engine; it is no longer dropped.
+                        let cleanRenewalAmount = renewalAmountText.trimmingCharacters(in: .whitespaces)
+                        if cleanRenewalAmount.isEmpty {
+                            updated.renewalMinor = nil
+                        } else if let renewalMinor = try? PropFirmEngine.toMinor(value: cleanRenewalAmount, currency: account.currency) {
+                            updated.renewalMinor = renewalMinor
+                        } else {
+                            formError = "Renewal fee must be a non-negative amount, e.g. 49.99."
+                            return
+                        }
+                        formError = nil
                         updated.revision += 1
                         updated.updatedAt = JournalIds.nowIso()
                         onSave(updated)
@@ -292,6 +333,7 @@ public struct NewPropEntrySheet: View {
     @State private var splitText: String = "90"
     @State private var feeText: String = "0"
     @State private var notes: String = ""
+    @State private var amountError: String? = nil
     
     var onSave: (PropEntryItem) -> Void
     
@@ -346,6 +388,12 @@ public struct NewPropEntrySheet: View {
                             .keyboardType(.numberPad)
                         AppNumericField(text: $feeText, placeholder: "Transfer fee (\(defaultCurrency))")
                     }
+                    
+                    if let amountError = amountError {
+                        Text(amountError)
+                            .font(AppTypography.caption)
+                            .foregroundColor(AppColors.loss)
+                    }
                 }
                 
                 Section("Notes") {
@@ -362,9 +410,31 @@ public struct NewPropEntrySheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save", isEnabled: !amountText.trimmingCharacters(in: .whitespaces).isEmpty) {
                         let today = Formatters.isoDayString(from: Date())
-                        let minor = (try? PropFirmEngine.toMinor(value: amountText, currency: defaultCurrency)) ?? 0
-                        let feeMinor = (try? PropFirmEngine.toMinor(value: feeText, currency: defaultCurrency)) ?? 0
-                        let splitBps = ((Int(splitText) ?? 100) * 100)
+                        // The engine's validation message is shown instead of storing a zero amount.
+                        let minor: Int64
+                        let feeMinor: Int64
+                        let splitBps: Int
+                        do {
+                            minor = try PropFirmEngine.toMinor(value: amountText, currency: defaultCurrency)
+                            let trimmedFee = feeText.trimmingCharacters(in: .whitespaces)
+                            if trimmedFee.isEmpty {
+                                feeMinor = 0
+                            } else {
+                                feeMinor = try PropFirmEngine.toMinor(value: trimmedFee, currency: defaultCurrency)
+                            }
+                            let trimmedSplit = splitText.trimmingCharacters(in: .whitespaces)
+                            if trimmedSplit.isEmpty {
+                                splitBps = 10000
+                            } else if let split = Int(trimmedSplit), (0...100).contains(split) {
+                                splitBps = split * 100
+                            } else {
+                                throw PropFirmError.validation("Trader split must be a whole percentage from 0 to 100.")
+                            }
+                        } catch {
+                            amountError = error.localizedDescription
+                            return
+                        }
+                        amountError = nil
                         
                         let linkedAcc = accounts.first(where: { $0.id == selectedAccountId })
                         let firmName = linkedAcc?.firm ?? firm
@@ -401,6 +471,7 @@ public struct AddReceiptSheet: View {
     @State private var isReversal: Bool = false
     @State private var reference: String = ""
     @State private var notes: String = ""
+    @State private var amountError: String? = nil
     
     var onAdd: (PropReceiptItem) -> Void
     
@@ -421,6 +492,12 @@ public struct AddReceiptSheet: View {
                     AppToggleRow("Reversal / Return?", isOn: $isReversal)
                     AppNumericField(text: $amountText, placeholder: "Actual amount received (\(payout.currency))")
                     AppTextField("Bank reference (Deel, Wise...)", text: $reference)
+                    
+                    if let amountError = amountError {
+                        Text(amountError)
+                            .font(AppTypography.caption)
+                            .foregroundColor(AppColors.loss)
+                    }
                 }
                 
                 Section("Notes") {
@@ -436,7 +513,14 @@ public struct AddReceiptSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Confirm", isEnabled: !amountText.trimmingCharacters(in: .whitespaces).isEmpty) {
                         let today = Formatters.isoDayString(from: Date())
-                        let minor = (try? PropFirmEngine.toMinor(value: amountText, currency: payout.currency)) ?? 0
+                        let minor: Int64
+                        do {
+                            minor = try PropFirmEngine.toMinor(value: amountText, currency: payout.currency)
+                        } catch {
+                            amountError = error.localizedDescription
+                            return
+                        }
+                        amountError = nil
                         
                         let rcpt = PropReceiptItem(
                             payoutId: payout.id,
@@ -463,6 +547,7 @@ public struct AddRefundSheet: View {
     
     @State private var amountText: String = ""
     @State private var notes: String = "Evaluation fee refund after passing"
+    @State private var amountError: String? = nil
     
     var onRefund: (PropEntryItem) -> Void
     
@@ -490,6 +575,12 @@ public struct AddRefundSheet: View {
                 Section("Refund Details") {
                     AppNumericField(text: $amountText, placeholder: "Refunded amount (\(expense.currency))")
                     AppTextField("Notes...", text: $notes)
+                    
+                    if let amountError = amountError {
+                        Text(amountError)
+                            .font(AppTypography.caption)
+                            .foregroundColor(AppColors.loss)
+                    }
                 }
             }
             .font(AppTypography.inputText)
@@ -502,7 +593,14 @@ public struct AddRefundSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save", isEnabled: !amountText.trimmingCharacters(in: .whitespaces).isEmpty) {
                         let today = Formatters.isoDayString(from: Date())
-                        let minor = (try? PropFirmEngine.toMinor(value: amountText, currency: expense.currency)) ?? 0
+                        let minor: Int64
+                        do {
+                            minor = try PropFirmEngine.toMinor(value: amountText, currency: expense.currency)
+                        } catch {
+                            amountError = error.localizedDescription
+                            return
+                        }
+                        amountError = nil
                         
                         let refundEntry = PropEntryItem(
                             accountId: expense.accountId,
@@ -600,4 +698,14 @@ public struct PropCsvImportSheet: View {
             }
         }
     }
+}
+
+/// Strict `YYYY-MM-DD` day-key check for the hand-typed date fields in the prop firm sheets:
+/// the shape must match and the parsed day must round-trip back to the same key.
+private func isValidIsoDay(_ text: String) -> Bool {
+    guard text.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil,
+          let parsed = Formatters.date(fromIsoDay: text) else {
+        return false
+    }
+    return Formatters.isoDayString(from: parsed) == text
 }

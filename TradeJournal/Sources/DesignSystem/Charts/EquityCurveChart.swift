@@ -78,7 +78,8 @@ public struct EquityCurveChart: View {
     @State private var lastHapticPointId: String? = nil
     @State private var chartMode: EquityChartMode = .pnl
     @State private var animProgress: Double = 0.0
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     public init(
         points: [EquityPointItem],
         currency: String = "USD",
@@ -448,7 +449,10 @@ public struct EquityCurveChart: View {
                 .frame(height: height)
                 .onAppear {
                     guard animProgress == 0.0 else { return }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    // Under Reduce Motion the chart is drawn in its final state, with no sweep.
+                    if reduceMotion {
+                        animProgress = 1.0
+                    } else {
                         withAnimation(AppAnimations.chartEntrance) {
                             animProgress = 1.0
                         }
@@ -485,7 +489,8 @@ public struct EquityCurveChart: View {
                     HStack(spacing: 5) {
                         if chartMode == .drawdown {
                             let ddPct = (active.drawdown as NSDecimalNumber).doubleValue * 100.0
-                            Text(String(format: "-%.1f%% DD", ddPct))
+                            // A new equity high has zero drawdown: it reads "0.0%", never "-0.0%".
+                            Text(ddPct <= 0 ? "0.0% DD" : String(format: "-%.1f%% DD", ddPct))
                                 .font(AppTypography.statValue)
                                 .monospacedDigit()
                                 .foregroundColor(AppColors.loss)
@@ -541,13 +546,15 @@ public struct EquityCurveChart: View {
                             .lineLimit(1)
                             .frame(height: 14, alignment: .leading)
                         
-                        Text(String(format: "-%.1f%%", lastDdPct))
+                        // Zero drawdown reads "0.0%", never "-0.0%".
+                        Text(lastDdPct <= 0 ? "0.0%" : String(format: "-%.1f%%", lastDdPct))
                             .font(AppTypography.statValue)
                             .foregroundColor(lastDdPct > 0.05 ? AppColors.loss : AppColors.profit)
                             .lineLimit(1)
                             .frame(height: 20, alignment: .leading)
                     } else {
-                        Text("Running Equity")
+                        // The figure below is cumulative net P&L, not balance equity; the label says so.
+                        Text("Running Net P&L")
                             .font(AppTypography.cardHeaderUppercase)
                             .foregroundColor(AppColors.secondaryText)
                             .lineLimit(1)

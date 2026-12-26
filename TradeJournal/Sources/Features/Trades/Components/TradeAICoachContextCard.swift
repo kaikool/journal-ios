@@ -37,7 +37,8 @@ public struct TradeAICoachContextCard: View {
                 
                 Spacer()
                 
-                let pnlStr = Formatters.formatPnL(trade.netPnl, currency: "USD")
+                // Trade P&L is stored in the reporting currency; a fixed USD label misreports every other currency.
+                let pnlStr = Formatters.formatPnL(trade.netPnl, currency: AppEnvironment.shared.currentCurrency)
                 
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(pnlStr)

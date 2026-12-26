@@ -68,7 +68,13 @@ public struct MarketCandleChartView: View {
                     }
                     .onChange(of: bars.count) { _, _ in
                         if !bars.isEmpty {
-                            viewport.resetViewport(barsCount: bars.count, plotWidth: viewport.currentPlotWidth, defaultVisibleBars: defaultVisibleBars)
+                            if viewport.didInitializeViewport {
+                                // Appended bars keep the zoom level and the manual price scale the user set.
+                                viewport.followBarCountChange(barsCount: bars.count, plotWidth: viewport.currentPlotWidth, defaultVisibleBars: defaultVisibleBars)
+                            } else {
+                                viewport.didInitializeViewport = true
+                                viewport.resetViewport(barsCount: bars.count, plotWidth: viewport.currentPlotWidth, defaultVisibleBars: defaultVisibleBars)
+                            }
                         }
                     }
             }
@@ -165,7 +171,8 @@ public struct MarketCandleChartView: View {
                 fullWidth: m.plotWidth + 55,
                 symbol: symbol,
                 isManualPriceScale: viewport.isManualPriceScale,
-                autoBadgeCenter: CGPoint(x: m.plotWidth + 28, y: m.plotHeight + 10)
+                autoBadgeCenter: CGPoint(x: m.plotWidth + 28, y: m.plotHeight + 10),
+                hasData: !bars.isEmpty
             )
 
             SharedChartCanvas.volumeHistogram(

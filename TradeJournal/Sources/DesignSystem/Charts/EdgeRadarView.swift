@@ -84,7 +84,8 @@ public struct EdgeRadarView: View {
     private let height: CGFloat
     
     @State private var animProgress: CGFloat = 0.0
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private struct RadarMetric {
         let label: String
         let value: Double
@@ -195,7 +196,10 @@ public struct EdgeRadarView: View {
         .frame(height: height)
         .onAppear {
             guard animProgress == 0.0 else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            // Under Reduce Motion the chart is drawn in its final state, with no sweep.
+            if reduceMotion {
+                animProgress = 1.0
+            } else {
                 withAnimation(AppAnimations.chartEntrance) {
                     animProgress = 1.0
                 }
