@@ -19,7 +19,6 @@ public struct AppCard<Content: View>: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(AppColors.border.opacity(0.6), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
     }
 }
 
@@ -44,7 +43,6 @@ public struct AppCardModifier: ViewModifier {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(AppColors.border.opacity(0.5), lineWidth: 0.5)
             )
-            .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 2)
     }
 }
 
@@ -130,7 +128,6 @@ public struct AppFloatingBar<Content: View>: View {
             Capsule()
                 .stroke(AppColors.border.opacity(0.8), lineWidth: 0.8)
         )
-        .shadow(color: Color.black.opacity(0.12), radius: 6, x: 0, y: 3)
     }
 }
 

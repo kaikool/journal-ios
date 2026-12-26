@@ -35,7 +35,7 @@ public struct AppRatioBar: View {
     }
 }
 
-/// Status badge on the same glass as the buttons: a small Liquid Glass capsule tinted with the status
+/// Status badge: a small capsule tinted with the status colour, whose label carries that colour.
 /// colour, whose label carries that colour.
 /// - profit, loss, brand, warning, custom: glass tinted with that colour
 /// - secondary, neutral: plain glass
@@ -102,13 +102,11 @@ public struct AppBadge: View {
         .padding(.vertical, 3)
         .foregroundColor(foregroundColor)
         
-        return Group {
-            if let tint = tintColor {
-                content.glassEffect(.regular.tint(tint), in: Capsule())
-            } else {
-                content.glassEffect(.regular, in: Capsule())
-            }
-        }
+        // Content layer: a tinted capsule, no glass. Glass is kept for controls; in a scrolling list
+        // every glass badge would add a blur pass for every row.
+        return content
+            .background(isOutline ? Color.clear : (tintColor?.opacity(0.14) ?? AppColors.secondaryBackground))
+            .clipShape(Capsule())
     }
     
     private var isOutline: Bool {

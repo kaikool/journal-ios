@@ -228,12 +228,23 @@ extension TradeDataStore {
         }
     }
     
+    /// How long a backup stays valid before the next save rotates it.
+    fileprivate static let backupRotationInterval: TimeInterval = 3600
+
     nonisolated fileprivate static func writeStoreToDisk(_ store: PersistedStore, primaryUrl: URL, backupUrl: URL) {
         do {
             let data = try JSONEncoder().encode(store)
             
-            // Only rotate a decodable primary into backup so a corrupted file can never clobber a good backup.
-            if FileManager.default.fileExists(atPath: primaryUrl.path),
+            // The backup is rotated at most once an hour. Decoding the previous file on every save doubled
+            // the disk work of each realtime update.
+            let fileManager = FileManager.default
+            var backupIsFresh = false
+            if let attributes = try? fileManager.attributesOfItem(atPath: backupUrl.path),
+               let modified = attributes[.modificationDate] as? Date {
+                backupIsFresh = Date().timeIntervalSince(modified) < Self.backupRotationInterval
+            }
+            if !backupIsFresh,
+               fileManager.fileExists(atPath: primaryUrl.path),
                let existing = try? Data(contentsOf: primaryUrl),
                (try? JSONDecoder().decode(PersistedStore.self, from: existing)) != nil {
                 try? FileManager.default.removeItem(at: backupUrl)
@@ -419,9 +430,14 @@ extension TradeDataStore {
             selectedAccountId = mostRecentActiveAccount?.id ?? visibleAccounts.first?.id ?? accounts.first?.id ?? "all"
         }
         // Automatically mine behavioral leaks across all trade history in the backend and sync into TraderProfile
-        TraderBehaviorMiningEngine.mineAndSyncToProfile(dataStore: self)
-        
-        healAndSanitizeAllTrades()
+        // The passes over the whole history run after the first frame, so the launch screen is not
+        // held back by work that grows with the number of trades.
+        Task { @MainActor [weak self] in
+            await Task.yield()
+            guard let self else { return }
+            TraderBehaviorMiningEngine.mineAndSyncToProfile(dataStore: self)
+            self.healAndSanitizeAllTrades()
+        }
         invalidatePerformanceCaches()
         if SupabaseService.shared.isConfigured {
             Task { [weak self] in

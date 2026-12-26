@@ -70,7 +70,9 @@ public struct NavigationDrawerView: View {
             footerBar
         }
         .onReceive(refreshTick) { _ in
-            refreshToken += 1
+            if env.isDrawerOpen {
+                refreshToken += 1
+            }
         }
         .onChange(of: isSyncRunning) { _, running in
             startSpinner(running)

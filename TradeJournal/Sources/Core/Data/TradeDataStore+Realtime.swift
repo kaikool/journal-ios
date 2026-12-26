@@ -38,7 +38,7 @@ extension TradeDataStore {
         }
         invalidatePerformanceCaches()
         lastSyncDate = Date()
-        performSaveToDiskAsync()
+        saveToDisk()
         AppLogger.info("SupabaseRealtime: Upserted account '\(remote.name)' (\(remote.id)).")
     }
 
@@ -101,7 +101,7 @@ extension TradeDataStore {
         }
         invalidatePerformanceCaches()
         lastSyncDate = Date()
-        performSaveToDiskAsync()
+        saveToDisk()
         AppLogger.info("SupabaseRealtime: Upserted execution '\(normalized.symbol)' (\(normalized.id)).")
     }
 
@@ -119,7 +119,7 @@ extension TradeDataStore {
         }
         invalidatePerformanceCaches()
         lastSyncDate = Date()
-        performSaveToDiskAsync()
+        saveToDisk()
         AppLogger.info("SupabaseRealtime: Deleted execution '\(id)'.")
     }
 
@@ -165,7 +165,7 @@ extension TradeDataStore {
 
         invalidatePerformanceCaches()
         lastSyncDate = Date()
-        performSaveToDiskAsync()
+        saveToDisk()
         AppLogger.info("SupabaseRealtime: Upserted trade '\(normalized.symbol)' (\(normalized.status.rawValue), \(normalized.key)).")
     }
 
@@ -195,7 +195,7 @@ extension TradeDataStore {
         TradeReplayCacheStore.shared.invalidateTrade(tradeId: key)
         invalidatePerformanceCaches()
         lastSyncDate = Date()
-        performSaveToDiskAsync()
+        saveToDisk()
         AppLogger.info("SupabaseRealtime: Deleted trade '\(key)' and \(fillIdsToDelete.count) unreferenced fill(s).")
     }
 }

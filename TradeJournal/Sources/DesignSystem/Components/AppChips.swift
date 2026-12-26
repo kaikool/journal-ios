@@ -122,6 +122,7 @@ public struct AppTag: View {
         }
         .padding(.horizontal, onRemove != nil ? 8 : 10)
         .padding(.vertical, 4)
-        .glassEffect(.regular.tint(color), in: Capsule())
+        .background(color.opacity(0.12))
+        .clipShape(Capsule())
     }
 }
