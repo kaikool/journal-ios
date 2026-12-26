@@ -4,7 +4,24 @@ public struct RootTabView: View {
     @EnvironmentObject private var env: AppEnvironment
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var dockNamespace
+
+    /// The five tabs on the dock. Each has one symbol: it is filled in place when selected, never swapped for a different glyph.
+    private struct DockTab {
+        let tab: AppTab
+        let title: String
+        let symbol: String
+    }
+
+    private let dockTabs: [DockTab] = [
+        DockTab(tab: .dashboard, title: "Dashboard", symbol: "square.grid.2x2"),
+        DockTab(tab: .calendar, title: "Calendar", symbol: "calendar"),
+        DockTab(tab: .journal, title: "Journal", symbol: "book.closed"),
+        DockTab(tab: .trades, title: "Trades", symbol: "list.bullet.rectangle"),
+        DockTab(tab: .reports, title: "Analytics", symbol: "chart.bar")
+    ]
+
     private var isDark: Bool {
         (env.colorScheme ?? systemColorScheme) == .dark
     }
@@ -81,83 +98,130 @@ public struct RootTabView: View {
         }
     }
     
+    /// Floating glass dock. The selected tab opens into a tinted capsule that carries its title; the
+    /// other tabs stay as symbols, and one indicator slides between them instead of each item scaling
+    /// on its own. When there is no room for the title (narrow device, large text) every tab is a symbol.
     private var bottomNavigationBar: some View {
-        HStack(spacing: 4) {
-            bottomBarItem(tab: .dashboard, label: "Dashboard", icon: "square.grid.2x2", selectedIcon: "square.grid.2x2.fill")
-            bottomBarItem(tab: .calendar, label: "Calendar", icon: "calendar", selectedIcon: "calendar.badge.clock")
-            bottomBarItem(tab: .journal, label: "Journal", icon: "book.closed", selectedIcon: "book.closed.fill")
-            bottomBarItem(tab: .trades, label: "Trades", icon: "list.bullet.rectangle", selectedIcon: "list.bullet.rectangle.fill")
-            bottomBarItem(tab: .reports, label: "Reports", icon: "chart.bar", selectedIcon: "chart.bar.xaxis")
+        ViewThatFits(in: .horizontal) {
+            dockContent(showsSelectedTitle: true)
+            dockContent(showsSelectedTitle: false)
+        }
+        // Tab labels keep their designed size so the dock layout never depends on the text-size setting.
+        .dynamicTypeSize(...DynamicTypeSize.large)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(
+            // A light edge along the top gives the capsule its glass depth.
+            Capsule()
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(isDark ? 0.14 : 0.55), Color.white.opacity(0.04)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.8
+                )
+        )
+        .shadow(color: Color.black.opacity(isDark ? 0.45 : 0.10), radius: isDark ? 14 : 10, x: 0, y: isDark ? 6 : 4)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 6)
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+    }
+    
+    private func dockContent(showsSelectedTitle: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(dockTabs, id: \.tab) { item in
+                dockTab(item, showsSelectedTitle: showsSelectedTitle)
+            }
             
-            // Menu / More button (icon-only)
-            Button {
+            Rectangle()
+                .fill(AppColors.border.opacity(0.7))
+                .frame(width: 1, height: 18)
+                .padding(.horizontal, 4)
+                .accessibilityHidden(true)
+            
+            dockMenuButton
+        }
+    }
+    
+    private func dockTab(_ item: DockTab, showsSelectedTitle: Bool) -> some View {
+        let isSelected = env.selectedTab == item.tab
+        
+        return Button {
+            if isSelected {
                 NativeHaptics.lightImpact()
+                NotificationCenter.default.post(name: .appScrollToTop, object: item.tab)
+            } else {
+                NativeHaptics.selection()
+                if reduceMotion {
+                    env.selectedTab = item.tab
+                } else {
+                    withAnimation(AppAnimations.springStandard) {
+                        env.selectedTab = item.tab
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: item.symbol)
+                    .font(AppTypography.iconMedium)
+                    .symbolVariant(isSelected ? .fill : .none)
+                    .symbolEffect(.bounce, value: isSelected)
+                if isSelected && showsSelectedTitle {
+                    Text(item.title)
+                        .font(AppTypography.actionPill)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .transition(.scale(scale: 0.85).combined(with: .opacity))
+                }
+            }
+            .foregroundColor(isSelected ? AppColors.brand : AppColors.secondaryText)
+            .padding(.horizontal, isSelected && showsSelectedTitle ? 10 : 0)
+            .frame(minWidth: 44, minHeight: 44)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(AppColors.brand.opacity(isDark ? 0.26 : 0.14))
+                        .matchedGeometryEffect(id: "dockSelection", in: dockNamespace)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ApplePressableButtonStyle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(item.title) tab")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+    
+    private var dockMenuButton: some View {
+        Button {
+            NativeHaptics.lightImpact()
+            if reduceMotion {
+                env.isDrawerOpen.toggle()
+            } else {
                 withAnimation(AppAnimations.springStandard) {
                     env.isDrawerOpen.toggle()
                 }
-            } label: {
-                Image(systemName: env.isDrawerOpen ? "xmark" : "line.3.horizontal")
-                    .font(AppTypography.iconMedium)
-                    .scaleEffect(env.isDrawerOpen ? 1.06 : 1.0)
-                    .animation(AppAnimations.springQuick, value: env.isDrawerOpen)
-                    .foregroundColor(env.isDrawerOpen ? AppColors.brand : AppColors.secondaryText)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                    .background(
-                        Capsule()
-                            .fill(env.isDrawerOpen ? AppColors.brand.opacity(isDark ? 0.18 : 0.12) : Color.clear)
-                    )
-            }
-            .buttonStyle(ApplePressableButtonStyle())
-            .accessibilityLabel(env.isDrawerOpen ? "Close navigation menu" : "Open navigation menu")
-            .accessibilityHint("Opens side drawer with all application routes")
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
-        .background(AppColors.cardBackground)
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .stroke(AppColors.border.opacity(isDark ? 0.9 : 0.75), lineWidth: 0.75)
-        )
-        .shadow(
-            color: Color.black.opacity(isDark ? 0.55 : 0.08),
-            radius: isDark ? 18 : 14,
-            x: 0,
-            y: isDark ? 8 : 6
-        )
-        .padding(.horizontal, 16)
-        .padding(.bottom, 6)
-    }
-    
-    private func bottomBarItem(tab: AppTab, label: String, icon: String, selectedIcon: String) -> some View {
-        let isSelected = env.selectedTab == tab
-        
-        return Button {
-            if !isSelected {
-                NativeHaptics.selection()
-                env.selectedTab = tab
-            } else {
-                NativeHaptics.lightImpact()
-                NotificationCenter.default.post(name: .appScrollToTop, object: tab)
             }
         } label: {
-            Image(systemName: isSelected ? selectedIcon : icon)
+            Image(systemName: env.isDrawerOpen ? "xmark" : "line.3.horizontal")
                 .font(AppTypography.iconMedium)
-                .scaleEffect(isSelected ? 1.08 : 1.0)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .foregroundColor(isSelected ? AppColors.brand : AppColors.secondaryText)
+                .symbolEffect(.bounce, value: env.isDrawerOpen)
+                .foregroundColor(env.isDrawerOpen ? AppColors.brand : AppColors.secondaryText)
+                .frame(minWidth: 44, minHeight: 44)
                 .background(
                     Capsule()
-                        .fill(isSelected ? AppColors.brand.opacity(isDark ? 0.18 : 0.12) : Color.clear)
+                        .fill(env.isDrawerOpen ? AppColors.brand.opacity(isDark ? 0.26 : 0.14) : Color.clear)
                 )
-                .animation(AppAnimations.springQuick, value: isSelected)
+                .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
-        .accessibilityLabel("\(label) tab")
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityLabel(env.isDrawerOpen ? "Close navigation menu" : "Open navigation menu")
+        .accessibilityHint("Opens side drawer with all application routes")
     }
+    
 }
 
 /// Isolated Interactive Drawer & Scrim Overlay with Glitch-Free Edge-Drag Tracking.

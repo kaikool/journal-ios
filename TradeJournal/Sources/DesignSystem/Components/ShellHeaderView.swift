@@ -36,35 +36,13 @@ public struct ShellHeaderView: View {
     
     public var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                // Leading: App Brand Logo Button as Drawer Menu Trigger
-                Button {
-                    NativeHaptics.lightImpact()
-                    withAnimation(AppAnimations.springStandard) {
-                        env.isDrawerOpen.toggle()
-                    }
-                } label: {
-                    LogoMarkView(size: 26)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(ApplePressableButtonStyle())
-                .accessibilityLabel("Open navigation menu")
-                
-                // Current Page Title: Clean rounded typography
-                Text(currentTabTitle)
-                    .font(AppTypography.pageHeroTitle)
-                    .foregroundColor(AppColors.primaryText)
-                    .lineLimit(1)
-                
-                Spacer(minLength: 6)
-                
-                // Dynamic Trailing Actions by Page Purpose
-                trailingActionSlot
+            // The status word ("Live", "Linking") is never squeezed into "L...": the row is first tried
+            // with the full status pill and, when the page actions leave no room for it, with the
+            // status dot alone. The page title then yields its width.
+            ViewThatFits(in: .horizontal) {
+                headerRow(compactRealtime: false)
+                headerRow(compactRealtime: true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .frame(minHeight: 50)
             
             // Row 2: Dynamic Sub-Bar Slot (Seamlessly inside the same frosted glass container)
             if hasSubBar {
@@ -127,6 +105,42 @@ public struct ShellHeaderView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+    }
+    
+    // MARK: - Title Row
+    // The same row layout serves both fits; only the status pill differs between them.
+    private func headerRow(compactRealtime: Bool) -> some View {
+        HStack(spacing: 10) {
+            // Leading: App Brand Logo Button as Drawer Menu Trigger
+            Button {
+                NativeHaptics.lightImpact()
+                withAnimation(AppAnimations.springStandard) {
+                    env.isDrawerOpen.toggle()
+                }
+            } label: {
+                LogoMarkView(size: 26)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ApplePressableButtonStyle())
+            .accessibilityLabel("Open navigation menu")
+            
+            // Current Page Title: Clean rounded typography. It shrinks a little before it truncates.
+            Text(currentTabTitle)
+                .font(AppTypography.pageHeroTitle)
+                .foregroundColor(AppColors.primaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .truncationMode(.tail)
+            
+            Spacer(minLength: 6)
+            
+            // Dynamic Trailing Actions by Page Purpose
+            trailingActionSlot(compactRealtime: compactRealtime)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .frame(minHeight: 50)
     }
     
     private var hasSubBar: Bool {
@@ -301,11 +315,10 @@ public struct ShellHeaderView: View {
         env.selectedTab == .trades || env.selectedTab == .notebook || env.selectedTab == .missed || env.selectedTab == .journal
     }
     
-    @ViewBuilder
-    private var trailingActionSlot: some View {
+    private func trailingActionSlot(compactRealtime: Bool) -> some View {
         HStack(spacing: 8) {
             // Compact realtime connection status pill (tap to open Connections)
-            realtimeStatusPill
+            realtimeStatusPill(compact: compactRealtime)
             
             // Optional Search Toggle Button for Searchable Screens
             if hasSearchCapability {
@@ -399,7 +412,8 @@ public struct ShellHeaderView: View {
     
     // MARK: - Trailing Action Buttons
     
-    private var realtimeStatusPill: some View {
+    /// `compact` keeps only the status dot for rows whose page actions leave no room for the word.
+    private func realtimeStatusPill(compact: Bool) -> some View {
         let pillColor: Color = {
             switch realtime.state {
             case .connected: return AppColors.profit
@@ -423,12 +437,16 @@ public struct ShellHeaderView: View {
                 Circle()
                     .fill(pillColor)
                     .frame(width: 7, height: 7)
-                Text(pillLabel)
-                    .font(AppTypography.captionMicro.weight(.semibold))
-                    .foregroundColor(pillColor)
-                    .lineLimit(1)
+                if !compact {
+                    // The word keeps its full width: the row switches to the dot instead of truncating it.
+                    Text(pillLabel)
+                        .font(AppTypography.captionMicro.weight(.semibold))
+                        .foregroundColor(pillColor)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, compact ? 10 : 8)
             .frame(height: 28)
             .background(pillColor.opacity(0.12))
             .clipShape(Capsule())
