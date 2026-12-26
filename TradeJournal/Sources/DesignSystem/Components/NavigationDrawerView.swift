@@ -297,20 +297,17 @@ public struct NavigationDrawerView: View {
                 env.isDrawerOpen = false
             }
         } label: {
-            HStack(spacing: 12) {
-                // The symbol sits in a tinted tile that turns solid brand colour for the open page.
+            HStack(spacing: 14) {
+                // A plain symbol, as in the system sidebars: the open page is marked by colour and weight.
                 Image(systemName: tab.iconName)
-                    .font(AppTypography.iconSmall)
-                    .foregroundColor(isActive ? .white : AppColors.brand)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isActive ? AppColors.brand : AppColors.brand.opacity(0.14))
-                    )
+                    .font(AppTypography.iconMedium)
+                    .fontWeight(isActive ? .semibold : .medium)
+                    .foregroundColor(isActive ? AppColors.brand : AppColors.secondaryText)
+                    .frame(width: 24, height: 24)
                 
                 Text(tab.rawValue)
                     .font(isActive ? AppTypography.rowPrimary : AppTypography.rowTitle)
-                    .foregroundColor(AppColors.primaryText)
+                    .foregroundColor(isActive ? AppColors.primaryText : AppColors.secondaryText)
                     .lineLimit(1)
                 
                 Spacer(minLength: 4)
@@ -322,11 +319,11 @@ public struct NavigationDrawerView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 10)
             .frame(minHeight: 46)
             .background(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(isActive ? AppColors.brand.opacity(0.12) : Color.clear)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isActive ? AppColors.brand.opacity(0.10) : Color.clear)
             )
             .contentShape(Rectangle())
         }
@@ -337,86 +334,97 @@ public struct NavigationDrawerView: View {
     
     // MARK: - Footer: Sync now, Privacy, Theme
     
+    /// One quiet strip under a hairline: symbol over caption, no boxes. Brand colour marks the state that
+    /// differs from the default; the caption keeps every control the same height.
     private var footerBar: some View {
-        HStack(spacing: 8) {
-            Button {
-                triggerHaptic()
-                Task {
-                    await dataStore.performGlobalSync()
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(AppTypography.rowTitle)
-                        .foregroundColor(dataStore.isSyncing ? AppColors.brand : AppColors.secondaryText)
-                        .rotationEffect(dataStore.isSyncing ? .degrees(360) : .zero)
-                        .animation(dataStore.isSyncing ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: dataStore.isSyncing)
-                    
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(dataStore.isSyncing ? "Syncing..." : "Sync now")
-                            .font(AppTypography.rowTitle)
-                            .foregroundColor(AppColors.primaryText)
-                        Text(syncManager.formattedLastSyncTime)
-                            .font(AppTypography.captionMicro)
-                            .foregroundColor(AppColors.secondaryText)
-                            .lineLimit(1)
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(AppColors.border.opacity(0.5))
+                .frame(height: 0.5)
+                .padding(.horizontal, 16)
+            
+            HStack(spacing: 0) {
+                footerControl(
+                    symbol: "arrow.triangle.2.circlepath",
+                    title: dataStore.isSyncing ? "Syncing" : "Sync",
+                    isMarked: dataStore.isSyncing,
+                    spins: dataStore.isSyncing,
+                    label: "Sync now",
+                    value: syncManager.formattedLastSyncTime
+                ) {
+                    Task {
+                        await dataStore.performGlobalSync()
                     }
-                    
-                    Spacer(minLength: 4)
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 46)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(AppColors.secondaryBackground.opacity(0.75))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(AppColors.border.opacity(0.45), lineWidth: 0.6)
-                )
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(ApplePressableButtonStyle())
-            .disabled(dataStore.isSyncing)
-            .accessibilityLabel("Sync now")
-            .accessibilityValue(syncManager.formattedLastSyncTime)
-            
-            footerIconButton(
-                icon: env.isPrivacyModeEnabled ? "eye.slash.fill" : "eye.fill",
-                isOn: env.isPrivacyModeEnabled,
-                label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off"
-            ) {
-                env.togglePrivacyMode()
-            }
-            
-            footerIconButton(
-                icon: themeIcon,
-                isOn: env.appTheme != .system,
-                label: "Theme: \(env.appTheme.rawValue)"
-            ) {
-                env.toggleTheme()
+                
+                footerControl(
+                    symbol: env.isPrivacyModeEnabled ? "eye.slash" : "eye",
+                    title: "Privacy",
+                    isMarked: env.isPrivacyModeEnabled,
+                    spins: false,
+                    label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off",
+                    value: nil
+                ) {
+                    env.togglePrivacyMode()
+                }
+                
+                footerControl(
+                    symbol: themeIcon,
+                    title: env.appTheme.rawValue,
+                    isMarked: env.appTheme != .system,
+                    spins: false,
+                    label: "Theme: \(env.appTheme.rawValue)",
+                    value: nil
+                ) {
+                    env.toggleTheme()
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .padding(.bottom, max(AppSafeArea.bottomInset, 14))
+        .padding(.top, 6)
+        .padding(.bottom, max(AppSafeArea.bottomInset, 10))
     }
     
-    private func footerIconButton(icon: String, isOn: Bool, label: String, action: @escaping () -> Void) -> some View {
+    private func footerControl(
+        symbol: String,
+        title: String,
+        isMarked: Bool,
+        spins: Bool,
+        label: String,
+        value: String?,
+        action: @escaping () -> Void
+    ) -> some View {
         Button {
             triggerHaptic()
             action()
         } label: {
-            Image(systemName: icon)
-                .font(AppTypography.actionButton)
-                .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
-                .frame(width: 46, height: 46)
-                .background(Circle().fill(AppColors.secondaryBackground.opacity(0.75)))
-                .overlay(Circle().stroke(isOn ? AppColors.brand.opacity(0.4) : AppColors.border.opacity(0.45), lineWidth: 0.6))
-                .contentShape(Rectangle())
+            VStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(AppTypography.iconLarge)
+                    .fontWeight(.medium)
+                    .foregroundColor(isMarked ? AppColors.brand : AppColors.secondaryText)
+                    .rotationEffect(spins ? .degrees(360) : .zero)
+                    .animation(spins ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spins)
+                    .padding(.top, 6)
+                
+                Text(title)
+                    .font(AppTypography.captionMicro)
+                    .foregroundColor(isMarked ? AppColors.brand : AppColors.secondaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                
+                // A small dot marks the state that differs from the default; it keeps the heights equal.
+                Circle()
+                    .fill(isMarked ? AppColors.brand : Color.clear)
+                    .frame(width: 3, height: 3)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
+        .disabled(spins)
         .accessibilityLabel(label)
+        .accessibilityValue(value ?? (isMarked ? "On" : "Off"))
     }
     
     private var themeIcon: String {
