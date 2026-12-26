@@ -257,13 +257,13 @@ public struct AddMissedTradeSheet: View {
                     ModalSecondaryButton("Cancel") {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save") {
                         save()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }

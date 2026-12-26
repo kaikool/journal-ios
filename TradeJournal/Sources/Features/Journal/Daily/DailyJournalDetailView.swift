@@ -216,7 +216,7 @@ public struct DailyJournalDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { dismiss() }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 8) {
@@ -229,7 +229,7 @@ public struct DailyJournalDetailView: View {
                             dismiss()
                         }
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
         .sheet(item: $selectedTradeForDetail) { trade in

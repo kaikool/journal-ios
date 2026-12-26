@@ -183,13 +183,13 @@ public struct TraderBehavioralLeaksSheet: View {
                     ModalDismissButton {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     ModalPrimaryButton("Done") {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }

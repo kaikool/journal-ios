@@ -54,13 +54,13 @@ public struct TraderProfileSheet: View {
                     ModalDismissButton {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save") {
                         saveProfile()
                     }
-                }
+                }.withoutSharedGlass()
             }
             .onAppear {
                 loadProfile()

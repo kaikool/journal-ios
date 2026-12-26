@@ -147,11 +147,11 @@ public struct PreTradeAnalysisSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { dismiss() }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     ModalPrimaryButton("Done") { dismiss() }
-                }
+                }.withoutSharedGlass()
             }
             .fullScreenCover(item: $viewModel.activeFullScreenModal) { modal in
                 switch modal {

@@ -197,10 +197,10 @@ public struct DashboardCustomizerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { dismiss() }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .topBarTrailing) {
                     ModalPrimaryButton("Done") { dismiss() }
-                }
+                }.withoutSharedGlass()
             }
         }
     }

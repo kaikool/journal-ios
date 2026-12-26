@@ -22,7 +22,7 @@ public struct AppSheetContainer<Content: View>: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
                         ModalCloseButton(action: onClose)
-                    }
+                    }.withoutSharedGlass()
                 }
         }
     }

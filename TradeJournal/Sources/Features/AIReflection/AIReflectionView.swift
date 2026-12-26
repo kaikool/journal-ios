@@ -106,11 +106,11 @@ public struct AIReflectionView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { dismiss() }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     ModalPrimaryButton("Done") { dismiss() }
-                }
+                }.withoutSharedGlass()
             }
             .sheet(isPresented: $showTraderProfileSheet) {
                 TraderProfileSheet()

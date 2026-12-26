@@ -150,16 +150,9 @@ public struct RichNoteEditor: View {
             Text(label)
                 .font(font)
                 .italic(isItalic)
-                .foregroundColor(isActive ? .white : AppColors.primaryText)
-                .frame(width: 32, height: 28)
-                .background(isActive ? AppColors.brand : AppColors.secondaryBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(isActive ? AppColors.brand : AppColors.border.opacity(0.6), lineWidth: 0.8)
-                )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .tint(isActive ? AppColors.brand : AppColors.primaryText)
     }
 
     @ViewBuilder
@@ -174,16 +167,9 @@ public struct RichNoteEditor: View {
         } label: {
             Image(systemName: systemName)
                 .font(AppTypography.actionButtonCompact)
-                .foregroundColor(isActive ? .white : AppColors.primaryText)
-                .frame(width: 32, height: 28)
-                .background(isActive ? AppColors.brand : AppColors.secondaryBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .stroke(isActive ? AppColors.brand : AppColors.border.opacity(0.6), lineWidth: 0.8)
-                )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .tint(isActive ? AppColors.brand : AppColors.primaryText)
     }
     
     @ViewBuilder

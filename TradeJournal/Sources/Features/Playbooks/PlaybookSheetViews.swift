@@ -37,13 +37,13 @@ public struct NewPlaybookSheet: View {
                     ModalSecondaryButton("Cancel") {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Create", isEnabled: !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                         saveAndDismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }
@@ -219,13 +219,13 @@ public struct EditPlaybookSheet: View {
                     ModalSecondaryButton("Cancel") {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save", isEnabled: !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                         saveAndDismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }

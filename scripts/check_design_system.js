@@ -41,6 +41,7 @@
  * Standard 25: Push Notifications & Alert Dispatching (AppNotificationManager - Zero raw UNNotification in views)
  * Standard 26: Source Size Limits (no Swift file over MAX_FILE_LINES lines)
  * Standard 27: Unified Alerting & Notification Architecture (AppNotificationCoordinator, Zero Emoji in Alerts)
+ * Standard 28: One Button Chrome (system glass buttons, toolbar items without shared glass)
  */
 
 const fs = require('fs');
@@ -630,8 +631,65 @@ files.forEach(f => {
     }
   });
 });
+// --- STANDARD 28: ONE BUTTON CHROME (SYSTEM GLASS) ---
+// The gate reads source text, not pixels, so it could not see that iOS 26 wraps every toolbar item
+// in a second glass capsule while the app's own buttons still painted flat fills. These three rules
+// keep that from returning:
+//   a. The shared button files paint no fill, capsule, stroke or shadow: the system glass styles do.
+//   b. Every ToolbarItem turns the shared glass off, because the button inside carries its own.
+//   c. Feature files never add glass themselves; it comes with the shared buttons.
+const BUTTON_SOURCE_FILES = ['AppButtons.swift', 'ModalToolbarButtons.swift'];
+const PAINTED_CHROME = ['.background(', '.clipShape(Capsule())', '.overlay(', '.shadow('];
+files.forEach(f => {
+  const base = path.basename(f);
+  const rel = path.relative(ROOT_DIR, f).replace(/\\/g, '/');
+  const srcLines = fs.readFileSync(f, 'utf8').split(/\r?\n/);
+  const content = srcLines.join('\n');
+  const push = (rule, lineNum, code, fix) => violations.push({ std: 'Standard 28: One Button Chrome', rule, file: rel, line: lineNum, code, fix });
+
+  if (BUTTON_SOURCE_FILES.includes(base)) {
+    srcLines.forEach((line, idx) => {
+      const painted = PAINTED_CHROME.find(token => line.trim().includes(token));
+      if (painted) {
+        push('PROHIBIT_PAINTED_BUTTON_CHROME', idx + 1, line.trim(),
+          'Remove the painted fill, capsule, stroke or shadow: the button draws the system glass with .buttonStyle(.glass) or .glassProminent)');
+      }
+    });
+    if (!content.includes('.buttonStyle(.glass')) {
+      push('MISSING_GLASS_BUTTON_STYLE', 1, `${base} no longer uses the system glass button styles`,
+        'Buttons draw .buttonStyle(.glass) or .buttonStyle(.glassProminent) so every button shares one chrome');
+    }
+  }
+
+  const toolbarItem = /\bToolbarItem(?:Group)?\s*\(/g;
+  let match;
+  while ((match = toolbarItem.exec(content)) !== null) {
+    const open = content.indexOf('{', match.index);
+    if (open === -1) continue;
+    let depth = 0;
+    let close = open;
+    for (let i = open; i < content.length; i++) {
+      if (content[i] === '{') depth++;
+      else if (content[i] === '}') {
+        depth--;
+        if (depth === 0) { close = i; break; }
+      }
+    }
+    const after = content.slice(close + 1, close + 80).trimStart();
+    if (!after.startsWith('.sharedBackgroundVisibility') && !after.startsWith('.withoutSharedGlass')) {
+      push('PROHIBIT_SHARED_TOOLBAR_GLASS', content.slice(0, match.index).split('\n').length, 'ToolbarItem without shared glass turned off',
+        'Add .withoutSharedGlass() to the item so iOS 26 does not wrap the button in a second glass capsule');
+    }
+  }
+
+  if (rel.includes('/Features/') && content.includes('.glassEffect(')) {
+    push('PROHIBIT_GLASS_OUTSIDE_BUTTONS', srcLines.findIndex(l => l.includes('.glassEffect(')) + 1, '.glassEffect(',
+      'Use the shared buttons (AppPrimaryButton, AppActionPill, ModalToolbarButtons); they already carry the glass');
+  }
+});
+
 console.log('========================================================================');
-console.log('        TRADEJOURNAL IOS - 27 ARCHITECTURAL STANDARDS CI GATE           ');
+console.log('        TRADEJOURNAL IOS - 28 ARCHITECTURAL STANDARDS CI GATE           ');
 console.log('========================================================================');
 console.log(`Audited ${files.length} Swift files across ${SOURCES_DIR}\n`);
 
@@ -662,7 +720,8 @@ const standardRegistry = [
   { code: '24', title: 'Zero Unsafe Force-Unwrapping (Defensive Optionals & Safe Math)' },
   { code: '25', title: 'Push Notifications & Alerts (AppNotificationManager)' },
   { code: '26', title: 'Source Size Limits (Max 800 Lines per File)' },
-  { code: '27', title: 'Alerting Architecture (AppNotificationCoordinator - Zero Emoji)' }
+  { code: '27', title: 'Alerting Architecture (AppNotificationCoordinator - Zero Emoji)' },
+  { code: '28', title: 'One Button Chrome (System Glass, Toolbar Items Without Shared Glass)' }
 ];
 
 standardRegistry.forEach(std => {
@@ -689,9 +748,9 @@ if (violations.length > 0) {
     console.error(`    Code:   ${v.code}`);
     console.error(`    Fix:    ${v.fix}\n`);
   });
-  console.error('⛔ Commit rejected: All code must adhere to the 27 Architectural Standards.');
+  console.error('⛔ Commit rejected: All code must adhere to the 28 Architectural Standards.');
   process.exit(1);
 } else {
-  console.log('✅ PASS: 100% compliance across all 27 Architectural Standards!');
+  console.log('✅ PASS: 100% compliance across all 28 Architectural Standards!');
   process.exit(0);
 }

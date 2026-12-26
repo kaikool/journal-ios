@@ -144,11 +144,11 @@ public struct TradeAICoachSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { dismiss() }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     ModalPrimaryButton("Done") { dismiss() }
-                }
+                }.withoutSharedGlass()
             }
             .sheet(isPresented: $viewModel.showPhotoPicker) {
                 UIKitImagePicker(isPresented: $viewModel.showPhotoPicker) { data, _ in

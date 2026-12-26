@@ -190,20 +190,9 @@ public struct ShellHeaderView: View {
     
     private var calendarMonthSubBar: some View {
         HStack {
-            Button {
-                NativeHaptics.lightImpact()
+            AppIconPodButton(icon: "chevron.left", color: AppColors.primaryText, label: "Previous month") {
                 env.changeCalendarMonth(by: -1)
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(AppTypography.actionButtonCompact)
-                    .foregroundColor(AppColors.primaryText)
-                    .frame(width: 32, height: 32)
-                    .background(AppColors.secondaryBackground.opacity(0.75))
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(AppColors.border.opacity(0.6), lineWidth: 0.5))
             }
-            .buttonStyle(ApplePressableButtonStyle())
-            .accessibilityLabel("Previous month")
             
             Spacer()
             
@@ -225,20 +214,9 @@ public struct ShellHeaderView: View {
             
             Spacer()
             
-            Button {
-                NativeHaptics.lightImpact()
+            AppIconPodButton(icon: "chevron.right", color: AppColors.primaryText, label: "Next month") {
                 env.changeCalendarMonth(by: 1)
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(AppTypography.actionButtonCompact)
-                    .foregroundColor(AppColors.primaryText)
-                    .frame(width: 32, height: 32)
-                    .background(AppColors.secondaryBackground.opacity(0.75))
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(AppColors.border.opacity(0.6), lineWidth: 0.5))
             }
-            .buttonStyle(ApplePressableButtonStyle())
-            .accessibilityLabel("Next month")
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
@@ -407,21 +385,11 @@ public struct ShellHeaderView: View {
                 }
             }
         } label: {
-            ZStack {
-                Circle()
-                    .fill(env.isSearchActive ? AppColors.brand.opacity(0.18) : AppColors.cardBackground)
-                    .frame(width: 32, height: 32)
-                    .overlay(
-                        Circle()
-                            .stroke(env.isSearchActive ? AppColors.brand : AppColors.border.opacity(0.55), lineWidth: 0.6)
-                    )
-                Image(systemName: env.isSearchActive ? "xmark" : "magnifyingglass")
-                    .font(AppTypography.actionButtonCompact)
-                    .foregroundColor(env.isSearchActive ? AppColors.brand : AppColors.secondaryText)
-            }
-            .contentShape(Circle())
+            Image(systemName: env.isSearchActive ? "xmark" : "magnifyingglass")
+                .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(env.isSearchActive ? AppColors.brand : AppColors.secondaryText)
     }
     
     // MARK: - Trailing Action Buttons
@@ -480,29 +448,20 @@ public struct ShellHeaderView: View {
             NativeHaptics.lightImpact()
             showNotificationCenter = true
         } label: {
-            ZStack(alignment: .topTrailing) {
-                Circle()
-                    .fill(AppColors.cardBackground)
-                    .frame(width: 32, height: 32)
-                    .overlay(
+            Image(systemName: "bell.fill")
+                .font(AppTypography.actionButtonCompact)
+                .overlay(alignment: .topTrailing) {
+                    // The unread mark sits on the corner of the bell.
+                    if AppNotificationCoordinator.shared.unreadCount > 0 {
                         Circle()
-                            .stroke(AppColors.border.opacity(0.55), lineWidth: 0.6)
-                    )
-                Image(systemName: "bell.fill")
-                    .font(AppTypography.actionButtonCompact)
-                    .foregroundColor(AppColors.secondaryText)
-                    .frame(width: 32, height: 32)
-                
-                if AppNotificationCoordinator.shared.unreadCount > 0 {
-                    Circle()
-                        .fill(AppColors.loss)
-                        .frame(width: 8, height: 8)
-                        .offset(x: 1, y: 1)
+                            .fill(AppColors.loss)
+                            .frame(width: 8, height: 8)
+                            .offset(x: 3, y: -3)
+                    }
                 }
-            }
-            .contentShape(Circle())
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(AppColors.secondaryText)
         .accessibilityLabel("Open notifications")
     }
     
@@ -511,22 +470,11 @@ public struct ShellHeaderView: View {
             NativeHaptics.mediumImpact()
             showPreTradeAnalysis = true
         } label: {
-            ZStack {
-                Circle()
-                    .fill(AppColors.secondaryBackground.opacity(0.85))
-                    .frame(width: 32, height: 32)
-                    .overlay(
-                        Circle()
-                            .stroke(AppColors.border.opacity(0.55), lineWidth: 0.6)
-                    )
-                
-                Image(systemName: "sparkles")
-                    .font(AppTypography.actionButtonCompact)
-                    .foregroundColor(AppColors.brand)
-            }
-            .contentShape(Circle())
+            Image(systemName: "sparkles")
+                .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(AppColors.brand)
         .accessibilityLabel("Open AI Pre-Trade Analysis")
     }
 }

@@ -1,15 +1,22 @@
 import SwiftUI
 
 /// Standardized Modal Action Buttons adhering 1:1 to the Shell Header design system.
-/// Every modal in the application uses these buttons for 100% unified visual hierarchy:
-/// - 44x44pt hit targets (Apple HIG minimum) drawn as 32pt pods and capsules
-/// - Identical typography (`12.5pt`, `.semibold`, `.rounded`)
-/// - Identical Emerald Brand Capsule for primary actions (`Done`, `Save`, `Create`)
-/// - Identical 32x32 Circular Pods for icon actions (`xmark`, `trash`, `edit`, `back`)
+/// Every modal in the application uses these buttons for one visual hierarchy:
+/// - The same system Liquid Glass as every other button in the app: prominent glass tinted with the
+///   brand colour for the main action (`Done`, `Save`, `Create`), plain glass for icon actions
+/// - Identical typography (`AppTypography.actionButtonCompact`)
+/// - At least the Apple HIG 44pt touch target, provided by the system button sizing
 /// - Tactile ApplePressableButtonStyle with native spring feedback
-
 public typealias ModalCloseButton = ModalDismissButton
 public typealias ModalCircleButton = ModalIconButton
+
+extension ToolbarContent {
+    /// The sheet buttons carry their own glass. iOS 26 would otherwise put each toolbar item in a second
+    /// shared glass capsule, which is what made the old buttons look wrapped in glass.
+    func withoutSharedGlass() -> some ToolbarContent {
+        sharedBackgroundVisibility(.hidden)
+    }
+}
 
 // MARK: - Circular Dismiss Button (xmark)
 public struct ModalDismissButton: View {
@@ -24,23 +31,11 @@ public struct ModalDismissButton: View {
             NativeHaptics.lightImpact()
             action()
         } label: {
-            ZStack {
-                Circle()
-                    .fill(AppColors.secondaryBackground.opacity(0.85))
-                    .frame(width: 32, height: 32)
-                    .overlay(
-                        Circle()
-                            .stroke(AppColors.border.opacity(0.55), lineWidth: 0.6)
-                    )
-                Image(systemName: "xmark")
-                    .font(AppTypography.actionButtonCompact)
-                    .foregroundColor(AppColors.secondaryText)
-            }
-            // 44x44pt hit target around the 32pt pod (Apple HIG minimum); the pod keeps its size.
-            .padding(6)
-            .contentShape(Rectangle())
+            Image(systemName: "xmark")
+                .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(AppColors.secondaryText)
         .accessibilityLabel("Close")
     }
 }
@@ -58,23 +53,11 @@ public struct ModalBackButton: View {
             NativeHaptics.lightImpact()
             action()
         } label: {
-            ZStack {
-                Circle()
-                    .fill(AppColors.secondaryBackground.opacity(0.85))
-                    .frame(width: 32, height: 32)
-                    .overlay(
-                        Circle()
-                            .stroke(AppColors.border.opacity(0.55), lineWidth: 0.6)
-                    )
-                Image(systemName: "chevron.left")
-                    .font(AppTypography.actionButtonCompact)
-                    .foregroundColor(AppColors.primaryText)
-            }
-            // 44x44pt hit target around the 32pt pod (Apple HIG minimum); the pod keeps its size.
-            .padding(6)
-            .contentShape(Rectangle())
+            Image(systemName: "chevron.left")
+                .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(AppColors.primaryText)
         .accessibilityLabel("Back")
     }
 }
@@ -99,44 +82,17 @@ public struct ModalDeleteButton: View {
             NativeHaptics.lightImpact()
             action()
         } label: {
-            if let title = title {
-                HStack(spacing: 5) {
-                    Image(systemName: "trash")
-                        .font(AppTypography.actionButtonCompact)
+            HStack(spacing: 5) {
+                Image(systemName: "trash")
+                    .font(AppTypography.actionButtonCompact)
+                if let title = title {
                     Text(title)
                         .font(AppTypography.actionButtonCompact)
                 }
-                .foregroundColor(AppColors.loss)
-                .padding(.horizontal, 12)
-                .frame(height: 32)
-                .background(AppColors.loss.opacity(0.12))
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(AppColors.loss.opacity(0.3), lineWidth: 0.8)
-                )
-                // 44pt-tall hit target around the 32pt capsule; the capsule keeps its height.
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-            } else {
-                ZStack {
-                    Circle()
-                        .fill(AppColors.loss.opacity(0.12))
-                        .frame(width: 32, height: 32)
-                        .overlay(
-                            Circle()
-                                .stroke(AppColors.loss.opacity(0.3), lineWidth: 0.6)
-                        )
-                    Image(systemName: "trash")
-                        .font(AppTypography.actionButtonCompact)
-                        .foregroundColor(AppColors.loss)
-                }
-                // 44x44pt hit target around the 32pt pod (Apple HIG minimum); the pod keeps its size.
-                .padding(6)
-                .contentShape(Rectangle())
             }
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(AppColors.loss)
         .accessibilityLabel(title ?? "Delete")
     }
 }
@@ -168,17 +124,9 @@ public struct ModalPrimaryButton: View {
                 Text(title)
                     .font(AppTypography.actionButtonCompact)
             }
-            .foregroundColor(isEnabled ? .white : AppColors.secondaryText.opacity(0.6))
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(isEnabled ? AppColors.brand : AppColors.secondaryBackground)
-            .clipShape(Capsule())
-            .shadow(color: isEnabled ? AppColors.brand.opacity(0.3) : .clear, radius: 3, x: 0, y: 1)
-            // 44pt-tall hit target around the 32pt capsule; the capsule keeps its height.
-            .padding(.vertical, 6)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glassProminent)
+        .tint(isEnabled ? AppColors.brand : AppColors.secondaryBackground)
         .disabled(!isEnabled)
     }
 }
@@ -200,19 +148,9 @@ public struct ModalSecondaryButton: View {
         } label: {
             Text(title)
                 .font(AppTypography.actionButtonCompact)
-                .foregroundColor(AppColors.secondaryText)
-                .padding(.horizontal, 12)
-                .frame(height: 32)
-                .background(AppColors.cardBackground)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule().stroke(AppColors.border.opacity(0.6), lineWidth: 0.8)
-                )
-                // 44pt-tall hit target around the 32pt capsule; the capsule keeps its height.
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(AppColors.primaryText)
     }
 }
 
@@ -235,23 +173,11 @@ public struct ModalIconButton: View {
             NativeHaptics.lightImpact()
             action()
         } label: {
-            ZStack {
-                Circle()
-                    .fill(AppColors.secondaryBackground.opacity(0.85))
-                    .frame(width: 32, height: 32)
-                    .overlay(
-                        Circle()
-                            .stroke(AppColors.border.opacity(0.55), lineWidth: 0.6)
-                    )
-                Image(systemName: icon)
-                    .font(AppTypography.actionButtonCompact)
-                    .foregroundColor(color)
-            }
-            // 44x44pt hit target around the 32pt pod (Apple HIG minimum); the pod keeps its size.
-            .padding(6)
-            .contentShape(Rectangle())
+            Image(systemName: icon)
+                .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(color)
         .accessibilityLabel(label.isEmpty ? icon : label)
     }
 }

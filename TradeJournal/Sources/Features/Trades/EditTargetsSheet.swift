@@ -157,13 +157,13 @@ public struct EditTargetsSheet: View {
                     ModalSecondaryButton("Cancel") {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save") {
                         saveTargets()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }

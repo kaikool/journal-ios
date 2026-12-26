@@ -61,7 +61,7 @@ public struct CreateAccountSheet: View {
                     ModalSecondaryButton("Cancel") {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save", isEnabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                         let bal = Formatters.parseDecimal(initialBalanceText) ?? 0
@@ -74,7 +74,7 @@ public struct CreateAccountSheet: View {
                         )
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }
@@ -137,7 +137,7 @@ public struct EditAccountSheet: View {
                     ModalSecondaryButton("Cancel") {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save", isEnabled: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                         let bal = Formatters.parseDecimal(initialBalanceText) ?? account.initialBalance
@@ -151,7 +151,7 @@ public struct EditAccountSheet: View {
                         )
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }

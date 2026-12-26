@@ -84,7 +84,7 @@ public struct NewPropAccountSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     ModalSecondaryButton("Cancel") { dismiss() }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save") {
                         let today = Formatters.isoDayString(from: Date())
@@ -116,7 +116,7 @@ public struct NewPropAccountSheet: View {
                         onSave(acc)
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }
@@ -198,7 +198,7 @@ public struct EditPropAccountSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     ModalSecondaryButton("Cancel") { dismiss() }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save") {
                         var updated = account
@@ -236,7 +236,7 @@ public struct EditPropAccountSheet: View {
                         onSave(updated)
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
             .appConfirmationAlert(
                 isPresented: $showDeleteConfirm,
@@ -312,7 +312,7 @@ public struct PropAuditTrailSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Done") { dismiss() }
-                }
+                }.withoutSharedGlass()
             }
         }
     }
@@ -406,7 +406,7 @@ public struct NewPropEntrySheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     ModalSecondaryButton("Cancel") { dismiss() }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save", isEnabled: !amountText.trimmingCharacters(in: .whitespaces).isEmpty) {
                         let today = Formatters.isoDayString(from: Date())
@@ -455,7 +455,7 @@ public struct NewPropEntrySheet: View {
                         onSave(entry)
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }
@@ -509,7 +509,7 @@ public struct AddReceiptSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     ModalSecondaryButton("Cancel") { dismiss() }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Confirm", isEnabled: !amountText.trimmingCharacters(in: .whitespaces).isEmpty) {
                         let today = Formatters.isoDayString(from: Date())
@@ -533,7 +533,7 @@ public struct AddReceiptSheet: View {
                         onAdd(rcpt)
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }
@@ -589,7 +589,7 @@ public struct AddRefundSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     ModalSecondaryButton("Cancel") { dismiss() }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save", isEnabled: !amountText.trimmingCharacters(in: .whitespaces).isEmpty) {
                         let today = Formatters.isoDayString(from: Date())
@@ -617,7 +617,7 @@ public struct AddRefundSheet: View {
                         onRefund(refundEntry)
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }
@@ -671,7 +671,7 @@ public struct PropCsvImportSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     ModalSecondaryButton("Close") { dismiss() }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .confirmationAction) {
                     if importResult == nil {
                         ModalPrimaryButton("Preview", isEnabled: !csvContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
@@ -694,7 +694,7 @@ public struct PropCsvImportSheet: View {
                             }
                         }
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }

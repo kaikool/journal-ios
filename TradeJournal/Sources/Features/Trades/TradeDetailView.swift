@@ -221,7 +221,7 @@ public struct TradeDetailView: View {
                 } else {
                     ModalBackButton { dismiss() }
                 }
-            }
+            }.withoutSharedGlass()
             
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 8) {
@@ -233,7 +233,7 @@ public struct TradeDetailView: View {
                         showEditTradeSheet = true
                     }
                 }
-            }
+            }.withoutSharedGlass()
         }
         .interactiveEdgeBack(onBack: isModal ? nil : { dismiss() })
         .enableNativePopGesture()

@@ -154,13 +154,13 @@ public struct NotebookEditorSheet: View {
                             showDeleteConfirmation = true
                         }
                     }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .topBarTrailing) {
                     ModalPrimaryButton("Done") {
                         flushSave()
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
             .appConfirmationAlert(
                 isPresented: $showDeleteConfirmation,

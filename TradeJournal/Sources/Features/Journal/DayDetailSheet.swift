@@ -102,7 +102,7 @@ public struct DayDetailSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { dismiss() }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 8) {
@@ -115,7 +115,7 @@ public struct DayDetailSheet: View {
                             dismiss()
                         }
                     }
-                }
+                }.withoutSharedGlass()
             }
             .appConfirmationAlert(
                 isPresented: $showDeleteNoteAlert,

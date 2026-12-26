@@ -319,7 +319,7 @@ public struct NotebookView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { showNewFolderSheet = false }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .topBarTrailing) {
                     ModalPrimaryButton("Create") {
                         do {
@@ -331,7 +331,7 @@ public struct NotebookView: View {
                         }
                     }
                     .disabled(newFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+                }.withoutSharedGlass()
             }
         }
     }
@@ -357,7 +357,7 @@ public struct NotebookView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { showRenameFolderSheet = false }
-                }
+                }.withoutSharedGlass()
                 ToolbarItem(placement: .topBarTrailing) {
                     ModalPrimaryButton("Save") {
                         if let folder = folderToRename {
@@ -370,7 +370,7 @@ public struct NotebookView: View {
                         }
                     }
                     .disabled(renameFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+                }.withoutSharedGlass()
             }
         }
     }

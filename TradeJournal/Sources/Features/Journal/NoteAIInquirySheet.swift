@@ -106,7 +106,7 @@ public struct NoteAIInquirySheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { dismiss() }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     HStack(spacing: 8) {
@@ -122,7 +122,7 @@ public struct NoteAIInquirySheet: View {
                         }
                         .disabled(messages.isEmpty || showSavedToast || isLoading)
                     }
-                }
+                }.withoutSharedGlass()
             }
             .sheet(isPresented: $showLinkTradeSheet) {
                 LinkNoteToTradeSheet(

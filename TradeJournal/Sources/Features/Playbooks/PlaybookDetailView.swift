@@ -73,11 +73,11 @@ public struct PlaybookDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { dismiss() }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     ModalPrimaryButton("Edit", icon: "pencil") { showEditSheet = true }
-                }
+                }.withoutSharedGlass()
             }
         }
         .sheet(isPresented: $showEditSheet) {

@@ -169,14 +169,9 @@ public struct NavigationDrawerView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(AppTypography.actionButtonCompact)
-                    .foregroundColor(AppColors.secondaryText)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(AppColors.secondaryBackground.opacity(0.85)))
-                    .overlay(Circle().stroke(AppColors.border.opacity(0.55), lineWidth: 0.6))
-                    .padding(6)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(ApplePressableButtonStyle())
+            .buttonStyle(.glass)
+            .tint(AppColors.secondaryText)
             .accessibilityLabel("Close navigation drawer")
         }
         .padding(.horizontal, 16)

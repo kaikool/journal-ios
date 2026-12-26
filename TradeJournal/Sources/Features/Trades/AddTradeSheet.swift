@@ -78,7 +78,7 @@ public struct AddTradeSheet: View {
                     ModalSecondaryButton("Cancel") {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton("Save", isEnabled: isValid) {
@@ -86,7 +86,7 @@ public struct AddTradeSheet: View {
                             dismiss()
                         }
                     }
-                }
+                }.withoutSharedGlass()
             }
             .onAppear {
                 if viewModel.accountId.isEmpty {

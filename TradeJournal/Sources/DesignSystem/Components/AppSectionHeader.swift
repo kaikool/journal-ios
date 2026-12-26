@@ -88,16 +88,9 @@ public struct AppSectionHeader: View {
                                 .font(AppTypography.actionButtonCompact)
                         }
                     }
-                    .foregroundColor(actionColor)
-                    .padding(.horizontal, actionTitle != nil ? 9 : 6)
-                    .padding(.vertical, 3.5)
-                    .background(actionColor.opacity(0.12))
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule().stroke(actionColor.opacity(0.25), lineWidth: 0.7)
-                    )
                 }
-                .buttonStyle(ApplePressableButtonStyle())
+                .buttonStyle(.glass)
+                .tint(actionColor)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

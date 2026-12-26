@@ -117,7 +117,7 @@ public struct LinkNoteToTradeSheet: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ModalDismissButton { dismiss() }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .topBarTrailing) {
                     if currentTradeKey != nil {
@@ -125,7 +125,7 @@ public struct LinkNoteToTradeSheet: View {
                     } else {
                         ModalPrimaryButton("Done") { dismiss() }
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
         .appInfoAlert(

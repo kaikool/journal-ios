@@ -70,13 +70,13 @@ public struct AddProgressRoutineSheet: View {
                     ModalSecondaryButton("Cancel") {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
                 
                 ToolbarItem(placement: .confirmationAction) {
                     ModalPrimaryButton(routineToEdit == nil ? "Add" : "Save", isEnabled: isFormValid) {
                         saveRoutine()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }
@@ -268,7 +268,7 @@ public struct ArchivedProgressRoutinesSheet: View {
                     ModalPrimaryButton("Done") {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
             .appConfirmationAlert(
                 isPresented: $showDeleteAlert,

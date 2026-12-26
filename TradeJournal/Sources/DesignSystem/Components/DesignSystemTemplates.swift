@@ -107,7 +107,7 @@ public struct StandardModalSheetTemplate: View {
                     ModalCloseButton {
                         dismiss()
                     }
-                }
+                }.withoutSharedGlass()
             }
         }
     }

@@ -191,13 +191,13 @@ public struct EditManualTradeSheet: View {
                         ModalSecondaryButton("Cancel") {
                             dismiss()
                         }
-                    }
+                    }.withoutSharedGlass()
                     
                     ToolbarItem(placement: .confirmationAction) {
                         ModalPrimaryButton("Save", isEnabled: isValid) {
                             saveChanges()
                         }
-                    }
+                    }.withoutSharedGlass()
                 }
             }
             .onAppear {

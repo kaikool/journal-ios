@@ -10,6 +10,12 @@ public struct ApplePressableButtonStyle: ButtonStyle {
     }
 }
 
+// Every button in the app draws the same chrome: the system's Liquid Glass. The one main action of a
+// context is prominent glass tinted with the brand colour; every other button is plain glass whose
+// label carries the tint. No component here paints its own fill, capsule, stroke or shadow, so a
+// button looks the same in a sheet toolbar, a card and a form.
+fileprivate let glassTint = AppColors.primaryText
+
 /// Standardized Apple HIG Trading Terminal button with spring physics and haptics
 public struct AppButton: View {
     public enum Style {
@@ -45,8 +51,24 @@ public struct AppButton: View {
         self.action = action
     }
     
+    private var label: some View {
+        HStack(spacing: size == .compact ? 4 : 6) {
+            if isLoading {
+                ProgressView()
+                    .progressViewStyle(CircularProgressViewStyle(tint: AppColors.brand))
+            } else if let icon = iconName {
+                Image(systemName: icon)
+                    .font(size == .compact ? AppTypography.actionButtonCompact : AppTypography.actionButton)
+            }
+            Text(title)
+                .font(size == .compact ? AppTypography.actionButtonCompact : AppTypography.actionButton)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+    }
+    
     public var body: some View {
-        Button {
+        let button = Button {
             if style == .primary {
                 NativeHaptics.mediumImpact()
             } else {
@@ -54,52 +76,21 @@ public struct AppButton: View {
             }
             action()
         } label: {
-            HStack(spacing: size == .compact ? 4 : 6) {
-                if isLoading {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: foregroundColor))
-                } else if let icon = iconName {
-                    Image(systemName: icon)
-                        .font(size == .compact ? AppTypography.actionButtonCompact : AppTypography.actionButton)
-                }
-                Text(title)
-                    .font(size == .compact ? AppTypography.actionButtonCompact : AppTypography.actionButton)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+            label
+        }
+        
+        return Group {
+            switch style {
+            case .primary:
+                button.buttonStyle(.glassProminent).tint(AppColors.brand)
+            case .destructive:
+                button.buttonStyle(.glass).tint(AppColors.loss)
+            case .secondary, .outline:
+                button.buttonStyle(.glass).tint(glassTint)
             }
-            .padding(.vertical, size == .compact ? 6 : 8)
-            .padding(.horizontal, size == .compact ? 12 : 14)
-            .frame(maxWidth: fullWidth ? .infinity : nil)
-            .frame(height: size == .compact ? 32 : 38)
-            .background(backgroundColor)
-            .foregroundColor(foregroundColor)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(style == .outline ? AppColors.border.opacity(0.6) : (style == .secondary ? AppColors.border.opacity(0.4) : Color.clear), lineWidth: 0.8)
-            )
-            .shadow(color: style == .primary ? AppColors.brand.opacity(0.3) : Color.clear, radius: 3, x: 0, y: 1)
         }
         .frame(maxWidth: fullWidth ? .infinity : nil)
-        .buttonStyle(ApplePressableButtonStyle())
         .disabled(isLoading)
-    }
-    
-    private var backgroundColor: Color {
-        switch style {
-        case .primary: return AppColors.brand
-        case .secondary: return AppColors.secondaryBackground.opacity(0.85)
-        case .outline: return Color.clear
-        case .destructive: return AppColors.loss.opacity(0.12)
-        }
-    }
-    
-    private var foregroundColor: Color {
-        switch style {
-        case .primary: return .white
-        case .destructive: return AppColors.loss
-        case .secondary, .outline: return AppColors.primaryText
-        }
     }
 }
 
@@ -144,15 +135,10 @@ public struct AppPrimaryButton: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .foregroundColor(isEnabled ? .white : AppColors.secondaryText.opacity(0.6))
-            .padding(.horizontal, 14)
-            .frame(maxWidth: fullWidth ? .infinity : nil)
-            .frame(height: height)
-            .background(isEnabled ? AppColors.brand : AppColors.secondaryBackground)
-            .clipShape(Capsule())
-            .shadow(color: isEnabled ? AppColors.brand.opacity(0.3) : .clear, radius: 3, x: 0, y: 1)
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glassProminent)
+        .tint(isEnabled ? AppColors.brand : AppColors.secondaryBackground)
+        .frame(maxWidth: fullWidth ? .infinity : nil)
         .disabled(!isEnabled)
     }
 }
@@ -196,17 +182,10 @@ public struct AppSecondaryButton: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .foregroundColor(isEnabled ? AppColors.primaryText : AppColors.secondaryText.opacity(0.6))
-            .padding(.horizontal, 14)
-            .frame(maxWidth: fullWidth ? .infinity : nil)
-            .frame(height: height)
-            .background(AppColors.cardBackground)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule().stroke(AppColors.border.opacity(0.6), lineWidth: 0.8)
-            )
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(isEnabled ? glassTint : AppColors.secondaryText)
+        .frame(maxWidth: fullWidth ? .infinity : nil)
         .disabled(!isEnabled)
     }
 }
@@ -247,17 +226,10 @@ public struct AppDestructiveButton: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             }
-            .foregroundColor(AppColors.loss)
-            .padding(.horizontal, 14)
-            .frame(maxWidth: fullWidth ? .infinity : nil)
-            .frame(height: height)
-            .background(AppColors.loss.opacity(0.12))
-            .clipShape(Capsule())
-            .overlay(
-                Capsule().stroke(AppColors.loss.opacity(0.3), lineWidth: 0.8)
-            )
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(AppColors.loss)
+        .frame(maxWidth: fullWidth ? .infinity : nil)
     }
 }
 
@@ -287,20 +259,11 @@ public struct AppIconPodButton: View {
             NativeHaptics.lightImpact()
             action()
         } label: {
-            ZStack {
-                Circle()
-                    .fill(AppColors.secondaryBackground.opacity(0.85))
-                    .frame(width: size, height: size)
-                    .overlay(
-                        Circle().stroke(AppColors.border.opacity(0.55), lineWidth: 0.6)
-                    )
-                Image(systemName: icon)
-                    .font(size <= 32 ? AppTypography.actionButtonCompact : AppTypography.actionButton)
-                    .foregroundColor(color)
-            }
-            .contentShape(Circle())
+            Image(systemName: icon)
+                .font(size <= 32 ? AppTypography.actionButtonCompact : AppTypography.actionButton)
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(.glass)
+        .tint(color)
         .accessibilityLabel(label.isEmpty ? icon : label)
     }
 }
@@ -325,7 +288,7 @@ public struct AppActionPill: View {
     }
     
     public var body: some View {
-        Button {
+        let button = Button {
             if isPrimary {
                 NativeHaptics.mediumImpact()
             } else {
@@ -343,28 +306,15 @@ public struct AppActionPill: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(isPrimary ? AppColors.brand : AppColors.cardBackground.opacity(0.85))
-            .foregroundColor(isPrimary ? AppColors.brandTextOnDark : AppColors.primaryText)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(isPrimary ? 0.35 : 0.2),
-                                Color.white.opacity(isPrimary ? 0.08 : 0.04)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.6
-                    )
-            )
-            .shadow(color: isPrimary ? AppColors.brand.opacity(0.28) : Color.black.opacity(0.04), radius: 6, x: 0, y: 1.5)
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        
+        return Group {
+            if isPrimary {
+                button.buttonStyle(.glassProminent).tint(AppColors.brand)
+            } else {
+                button.buttonStyle(.glass).tint(glassTint)
+            }
+        }
         .fixedSize()
     }
 }
@@ -392,31 +342,9 @@ public struct AppBackButton: View {
                         .font(AppTypography.actionPill)
                 }
             }
-            .foregroundColor(AppColors.primaryText)
-            .padding(.horizontal, title != nil ? 10 : 9)
-            .padding(.vertical, 7)
-            .frame(minWidth: 36, minHeight: 32)
-            .background(AppColors.cardBackground.opacity(0.95))
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.25),
-                                Color.white.opacity(0.06)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.6
-                    )
-            )
-            .shadow(color: Color.black.opacity(0.05), radius: 4, x: 0, y: 1.5)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(ApplePressableButtonStyle())
-        .contentShape(Rectangle())
+        .buttonStyle(.glass)
+        .tint(glassTint)
         .frame(minWidth: 44, minHeight: 44)
         .zIndex(999)
     }
@@ -442,7 +370,7 @@ public struct AppActionPillLink<Destination: View>: View {
     }
     
     public var body: some View {
-        NavigationLink(destination: destination) {
+        let link = NavigationLink(destination: destination) {
             HStack(spacing: 5) {
                 if let icon = icon {
                     Image(systemName: icon)
@@ -453,33 +381,21 @@ public struct AppActionPillLink<Destination: View>: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(isPrimary ? AppColors.brand : AppColors.cardBackground.opacity(0.85))
-            .foregroundColor(isPrimary ? AppColors.brandTextOnDark : AppColors.primaryText)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(isPrimary ? 0.35 : 0.2),
-                                Color.white.opacity(isPrimary ? 0.08 : 0.04)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.6
-                    )
-            )
-            .shadow(color: isPrimary ? AppColors.brand.opacity(0.28) : Color.black.opacity(0.04), radius: 6, x: 0, y: 1.5)
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        
+        return Group {
+            if isPrimary {
+                link.buttonStyle(.glassProminent).tint(AppColors.brand)
+            } else {
+                link.buttonStyle(.glass).tint(glassTint)
+            }
+        }
         .fixedSize()
     }
 }
 
 /// Standardized Apple HIG Action Menu Pill for top action slot with a dropdown menu (e.g. Prop Firm "New").
+/// A menu has no system glass style, so its label carries the glass itself.
 public struct AppActionMenu<MenuContent: View>: View {
     private let title: String
     private let icon: String?
@@ -499,7 +415,7 @@ public struct AppActionMenu<MenuContent: View>: View {
     }
     
     public var body: some View {
-        Menu {
+        let menu = Menu {
             menuContent
         } label: {
             HStack(spacing: 4) {
@@ -513,33 +429,24 @@ public struct AppActionMenu<MenuContent: View>: View {
                 Image(systemName: "chevron.down")
                     .font(AppTypography.captionMicro)
             }
+            .foregroundColor(isPrimary ? AppColors.brandTextOnDark : AppColors.primaryText)
             .padding(.horizontal, 12)
             .frame(height: 34)
-            .background(isPrimary ? AppColors.brand : AppColors.cardBackground.opacity(0.85))
-            .foregroundColor(isPrimary ? AppColors.brandTextOnDark : AppColors.primaryText)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(isPrimary ? 0.35 : 0.2),
-                                Color.white.opacity(isPrimary ? 0.08 : 0.04)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.6
-                    )
-            )
-            .shadow(color: isPrimary ? AppColors.brand.opacity(0.28) : Color.black.opacity(0.04), radius: 6, x: 0, y: 1.5)
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        
+        return Group {
+            if isPrimary {
+                menu.glassEffect(.regular.tint(AppColors.brand).interactive(), in: .capsule)
+            } else {
+                menu.glassEffect(.regular.interactive(), in: .capsule)
+            }
+        }
         .fixedSize()
     }
 }
 
-/// Standardized Apple HIG Hyperlink Action Button (e.g. "Full calendar >", "View all >")
+/// Standardized Apple HIG Hyperlink Action Button (e.g. "Full calendar >", "View all >").
+/// A text link carries no chrome.
 public struct AppLinkButton: View {
     private let title: String
     private let icon: String?
