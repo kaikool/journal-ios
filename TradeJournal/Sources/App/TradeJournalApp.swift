@@ -257,8 +257,10 @@ private struct InteractiveDrawerOverlay: View {
                     }
                 }
             
-            // Drawer View with hardware-accelerated translation
+            // Drawer View with hardware-accelerated translation. It takes a new identity on every open,
+            // so each open starts from the live state instead of what was true when the app launched.
             NavigationDrawerView()
+                .id(env.isDrawerOpen)
                 .frame(width: drawerWidth)
                 .offset(x: drawerOffset)
                 .shadow(

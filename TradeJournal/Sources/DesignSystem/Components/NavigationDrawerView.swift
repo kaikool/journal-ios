@@ -17,6 +17,13 @@ public struct NavigationDrawerView: View {
     @ObservedObject private var syncManager = SyncManager.shared
     @ObservedObject private var realtime = SupabaseRealtimeService.shared
     @Environment(\.colorScheme) private var colorScheme
+    // The panel is rebuilt from the live state on every tap and at a slow tick: changes in the
+    // observed objects were not reaching this view while it was closed.
+    @State private var refreshToken = 0
+    @State private var localSyncing = false
+    @State private var isSpinnerActive = false
+    
+    private let refreshTick = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
     
     public init() {}
     
@@ -61,6 +68,12 @@ public struct NavigationDrawerView: View {
             }
             
             footerBar
+        }
+        .onReceive(refreshTick) { _ in
+            refreshToken += 1
+        }
+        .onChange(of: isSyncRunning) { _, running in
+            startSpinner(running)
         }
         .frame(width: 300)
         // The page shows through only faintly: the panel stays a light surface, with the glass tiles
@@ -366,7 +379,28 @@ public struct NavigationDrawerView: View {
     // MARK: - Footer: Sync, Privacy, Theme
     
     private var isSyncRunning: Bool {
-        dataStore.isSyncing || syncManager.isSyncing
+        localSyncing || dataStore.isSyncing || syncManager.isSyncing
+    }
+    
+    /// The turn starts from the state change itself: an animation keyed on the flag alone never
+    /// fires when the view already shows the running state (GlobalSyncBannerView idiom).
+    private func startSpinner(_ running: Bool) {
+        withAnimation(running ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default) {
+            isSpinnerActive = running
+        }
+    }
+    
+    private func syncNow() {
+        guard !localSyncing else { return }
+        localSyncing = true
+        startSpinner(true)
+        refreshToken += 1
+        Task {
+            await dataStore.performGlobalSync()
+            localSyncing = false
+            startSpinner(false)
+            refreshToken += 1
+        }
     }
     
     /// The symbol shows the appearance in use, not the preference: a sun in light mode, a moon in
@@ -382,34 +416,37 @@ public struct NavigationDrawerView: View {
         HStack(spacing: 2) {
             footerSymbolButton(
                 symbol: "arrow.triangle.2.circlepath",
-                isOn: false,
+                isOn: isSyncRunning,
                 spins: isSyncRunning,
+                spinsNow: isSpinnerActive,
                 label: "Sync now",
                 value: syncManager.formattedLastSyncTime
             ) {
-                Task {
-                    await dataStore.performGlobalSync()
-                }
+                syncNow()
             }
             
             footerSymbolButton(
                 symbol: env.isPrivacyModeEnabled ? "lock.fill" : "lock.open",
                 isOn: env.isPrivacyModeEnabled,
                 spins: false,
+                spinsNow: false,
                 label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off",
                 value: nil
             ) {
                 env.togglePrivacyMode()
+                refreshToken += 1
             }
             
             footerSymbolButton(
                 symbol: themeIcon,
                 isOn: env.appTheme != .system,
                 spins: false,
+                spinsNow: false,
                 label: "Theme: \(env.appTheme.rawValue), \(colorScheme == .dark ? "dark" : "light")",
                 value: nil
             ) {
                 env.toggleTheme()
+                refreshToken += 1
             }
         }
         .padding(.horizontal, 6)
@@ -423,6 +460,7 @@ public struct NavigationDrawerView: View {
         symbol: String,
         isOn: Bool,
         spins: Bool,
+        spinsNow: Bool,
         label: String,
         value: String?,
         action: @escaping () -> Void
@@ -436,9 +474,8 @@ public struct NavigationDrawerView: View {
                 .fontWeight(isOn ? .semibold : .regular)
                 .symbolEffect(.bounce, value: symbol)
                 .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
-                .rotationEffect(spins ? .degrees(360) : .zero)
-                .animation(spins ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spins)
-                .frame(width: 44, height: 40)
+                .rotationEffect(.degrees(spinsNow ? 360 : 0))
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
