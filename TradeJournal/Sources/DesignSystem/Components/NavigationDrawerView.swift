@@ -7,8 +7,8 @@ import UIKit
 /// - Glass panel in the same material as the dock, rounded on its trailing edge
 /// - Brand mark with the live status and the last sync time, then the account switcher
 /// - Three groups (Journal, Trading, Workspace); the five dock tabs are not repeated here
-/// - Rows of at least 46pt with the symbol in a tinted tile
-/// - Footer: Sync now, privacy mode and theme as three compact controls
+/// - Rows of at least 46pt with a plain symbol; the open page is marked by colour and weight
+/// - Footer: one quiet line with the last sync time and three small symbols (sync, privacy, theme)
 public struct NavigationDrawerView: View {
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
@@ -176,7 +176,7 @@ public struct NavigationDrawerView: View {
                     Circle()
                         .fill(realtimeColor)
                         .frame(width: 6, height: 6)
-                    Text("\(realtimeLabel) · \(syncManager.formattedLastSyncTime)")
+                    Text(realtimeLabel)
                         .font(AppTypography.captionMicro)
                         .foregroundColor(AppColors.secondaryText)
                         .lineLimit(1)
@@ -334,8 +334,9 @@ public struct NavigationDrawerView: View {
     
     // MARK: - Footer: Sync now, Privacy, Theme
     
-    /// One quiet strip under a hairline: symbol over caption, no boxes. Brand colour marks the state that
-    /// differs from the default; the caption keeps every control the same height.
+    /// A single quiet line under a hairline: the last sync time on the left, three small symbols on the
+    /// right. Each symbol is 16pt and regular weight inside a 44pt hit area; the active state is a change
+    /// to the filled symbol in brand colour, with no captions, boxes or markers.
     private var footerBar: some View {
         VStack(spacing: 0) {
             Rectangle()
@@ -344,10 +345,17 @@ public struct NavigationDrawerView: View {
                 .padding(.horizontal, 16)
             
             HStack(spacing: 0) {
-                footerControl(
+                Text(syncManager.formattedLastSyncTime)
+                    .font(AppTypography.captionMicro)
+                    .foregroundColor(AppColors.secondaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                
+                Spacer(minLength: 8)
+                
+                footerSymbolButton(
                     symbol: "arrow.triangle.2.circlepath",
-                    title: dataStore.isSyncing ? "Syncing" : "Sync",
-                    isMarked: dataStore.isSyncing,
+                    isOn: false,
                     spins: dataStore.isSyncing,
                     label: "Sync now",
                     value: syncManager.formattedLastSyncTime
@@ -357,10 +365,9 @@ public struct NavigationDrawerView: View {
                     }
                 }
                 
-                footerControl(
+                footerSymbolButton(
                     symbol: env.isPrivacyModeEnabled ? "eye.slash" : "eye",
-                    title: "Privacy",
-                    isMarked: env.isPrivacyModeEnabled,
+                    isOn: env.isPrivacyModeEnabled,
                     spins: false,
                     label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off",
                     value: nil
@@ -368,10 +375,9 @@ public struct NavigationDrawerView: View {
                     env.togglePrivacyMode()
                 }
                 
-                footerControl(
+                footerSymbolButton(
                     symbol: themeIcon,
-                    title: env.appTheme.rawValue,
-                    isMarked: env.appTheme != .system,
+                    isOn: env.appTheme != .system,
                     spins: false,
                     label: "Theme: \(env.appTheme.rawValue)",
                     value: nil
@@ -379,15 +385,16 @@ public struct NavigationDrawerView: View {
                     env.toggleTheme()
                 }
             }
+            .padding(.horizontal, 20)
+            .frame(minHeight: 44)
         }
-        .padding(.top, 6)
-        .padding(.bottom, max(AppSafeArea.bottomInset, 10))
+        .padding(.top, 2)
+        .padding(.bottom, max(AppSafeArea.bottomInset, 8))
     }
     
-    private func footerControl(
+    private func footerSymbolButton(
         symbol: String,
-        title: String,
-        isMarked: Bool,
+        isOn: Bool,
         spins: Bool,
         label: String,
         value: String?,
@@ -397,34 +404,20 @@ public struct NavigationDrawerView: View {
             triggerHaptic()
             action()
         } label: {
-            VStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(AppTypography.iconLarge)
-                    .fontWeight(.medium)
-                    .foregroundColor(isMarked ? AppColors.brand : AppColors.secondaryText)
-                    .rotationEffect(spins ? .degrees(360) : .zero)
-                    .animation(spins ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spins)
-                    .padding(.top, 6)
-                
-                Text(title)
-                    .font(AppTypography.captionMicro)
-                    .foregroundColor(isMarked ? AppColors.brand : AppColors.secondaryText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                
-                // A small dot marks the state that differs from the default; it keeps the heights equal.
-                Circle()
-                    .fill(isMarked ? AppColors.brand : Color.clear)
-                    .frame(width: 3, height: 3)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 52)
-            .contentShape(Rectangle())
+            Image(systemName: symbol)
+                .font(AppTypography.iconMedium)
+                .fontWeight(.regular)
+                .symbolVariant(isOn ? .fill : .none)
+                .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
+                .rotationEffect(spins ? .degrees(360) : .zero)
+                .animation(spins ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default, value: spins)
+                .frame(width: 36, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(ApplePressableButtonStyle())
         .disabled(spins)
         .accessibilityLabel(label)
-        .accessibilityValue(value ?? (isMarked ? "On" : "Off"))
+        .accessibilityValue(value ?? (isOn ? "On" : "Off"))
     }
     
     private var themeIcon: String {
