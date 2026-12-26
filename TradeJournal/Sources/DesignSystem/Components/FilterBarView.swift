@@ -294,6 +294,7 @@ public struct FilterBarView<Actions: View>: View {
             }
         }
         .padding(2.5)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .fixedSize(horizontal: true, vertical: false)
         .gesture(
             DragGesture(minimumDistance: 15, coordinateSpace: .local)

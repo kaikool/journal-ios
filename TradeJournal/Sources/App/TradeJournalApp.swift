@@ -6,7 +6,6 @@ public struct RootTabView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var dockNamespace
-    @State private var headerHeight: CGFloat = 50
 
     /// The five tabs on the dock. Each has one symbol: it is filled in place when selected, never swapped for a different glyph.
     private struct DockTab {
@@ -33,8 +32,7 @@ public struct RootTabView: View {
         ZStack(alignment: .leading) {
             // Main Application Content Canvas with Layered Parallax Scale
             ZStack(alignment: .bottom) {
-                // Layer 1: the page body. It starts below the header and scrolls under it, so the glass behind the
-                // header shows the page moving beneath it, as the dock does.
+                // Layer 1: Edge-to-edge Content Canvas with translucent scroll-through header
                 VStack(spacing: 0) {
                     // Page-level tabs are part of the page body, below the header.
                     ShellSubBarView()
@@ -67,32 +65,22 @@ public struct RootTabView: View {
                     case .settings:
                         SettingsView()
                     }
-                    }
                 }
-                .safeAreaPadding(.top, headerHeight)
+                }
                 // iPad: the content stays a readable centred column instead of a phone layout stretched edge to edge.
                 .frame(maxWidth: horizontalSizeClass == .regular ? 760 : .infinity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transaction { transaction in
                     transaction.animation = nil
                 }
-                
-                // The header floats over the page: a glass layer behind it, the title pill and the page actions on top.
-                VStack(spacing: 0) {
-                    ShellHeaderView()
-                    // Unified sync progress / success / error feedback
-                    GlobalSyncBannerView()
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    VStack(spacing: 0) {
+                        // Shell Header Bar with ultraThinMaterial blur (data scrolls underneath)
+                        ShellHeaderView()
+                        // Unified sync progress / success / error feedback
+                        GlobalSyncBannerView()
+                    }
                 }
-                .frame(maxHeight: .infinity, alignment: .top)
-                .background(alignment: .top) {
-                    // The page scrolls under this layer and shows through it.
-                    Rectangle()
-                        .fill(.ultraThinMaterial)
-                        .overlay(AppColors.background.opacity(0.30))
-                        .ignoresSafeArea(edges: .top)
-                }
-                // The page starts below the header; the header reports how tall it is.
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                 
                 // Layer 2: Quick Bottom Bar floating with translucent glassmorphism (content glides underneath)
                 bottomNavigationBar
@@ -113,7 +101,7 @@ public struct RootTabView: View {
             env.applyReportingCurrency(conversion.reportingCurrency)
         }
     }
-
+    
     /// Floating glass dock. The selected tab opens into a tinted capsule that carries its title; the
     /// other tabs stay as symbols, and one indicator slides between them instead of each item scaling
     /// on its own. When there is no room for the title (narrow device, large text) every tab is a symbol.
@@ -273,9 +261,10 @@ private struct InteractiveDrawerOverlay: View {
                     }
                 }
             
-            // Drawer View with hardware-accelerated translation. It keeps its identity across open and close:
-            // rebuilding it at the end of the swipe made the panel flash.
+            // Drawer View with hardware-accelerated translation. It takes a new identity on every open,
+            // so each open starts from the live state instead of what was true when the app launched.
             NavigationDrawerView()
+                .id(env.isDrawerOpen)
                 .frame(width: drawerWidth)
                 .offset(x: drawerOffset)
                 .shadow(
@@ -316,12 +305,6 @@ private struct InteractiveDrawerOverlay: View {
             }
         }
         // Swipe to Close gesture when drawer is open
-        // A drag that starts to reveal the panel asks it to redraw from the live state.
-        .onChange(of: dragOffset) { _, offset in
-            if offset > 0 {
-                NotificationCenter.default.post(name: .appDrawerWillShow, object: nil)
-            }
-        }
         .gesture(
             env.isDrawerOpen ?
             DragGesture(minimumDistance: 10, coordinateSpace: .local)
@@ -348,4 +331,3 @@ private struct InteractiveDrawerOverlay: View {
         // the scrim itself disables hit-testing when closed.
     }
 }
-

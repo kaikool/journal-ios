@@ -205,7 +205,5 @@ public enum AppTab: String, CaseIterable, Identifiable {
 
 extension Notification.Name {
     public static let appScrollToTop = Notification.Name("AppScrollToTopNotification")
-    /// Posted when the side panel starts to become visible (opened, or revealed by a drag).
-    public static let appDrawerWillShow = Notification.Name("AppDrawerWillShow")
 }
 
