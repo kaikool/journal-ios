@@ -216,6 +216,19 @@ public struct FilterBarView<Actions: View>: View {
     
     private var accountSelectorMenu: some View {
         Menu {
+            if dataStore.visibleAccounts.count > 1 {
+                Button {
+                    NativeHaptics.selection()
+                    dataStore.selectAccount(id: "all")
+                } label: {
+                    HStack {
+                        Text("All accounts")
+                        if !hasDedicatedAccountScope {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
             ForEach(dataStore.visibleAccounts) { acc in
                 Button {
                     NativeHaptics.selection()
@@ -392,15 +405,29 @@ public struct FilterBarView<Actions: View>: View {
             .frame(height: 0.5)
     }
     
+    /// True when the selected id names one account. "all", the default id and an empty id cover every
+    /// visible account, exactly as the trade list filters them.
+    private var hasDedicatedAccountScope: Bool {
+        let id = dataStore.selectedAccountId
+        return !id.isEmpty && id != "all" && id != "default-acc"
+            && dataStore.accounts.contains { TradeDataStore.isSameAccountId($0.id, id) }
+    }
+
+    private func cleanName(_ acc: Account) -> String {
+        let title = acc.name.isEmpty ? "\(acc.broker.isEmpty ? "Standard" : acc.broker) Account" : acc.name
+        return Formatters.cleanAccountName(title, balance: acc.initialBalance)
+    }
+
+    /// The pill names what the page really shows: one account, or every visible account. Showing the
+    /// first account while the page combines all of them misreported the scope.
     private var currentAccountName: String {
-        if let acc = dataStore.accounts.first(where: { $0.id == dataStore.selectedAccountId || TradeDataStore.isSameAccountId($0.id, dataStore.selectedAccountId) }) {
-            let title = acc.name.isEmpty ? "\(acc.broker.isEmpty ? "Standard" : acc.broker) Account" : acc.name
-            return Formatters.cleanAccountName(title, balance: acc.initialBalance)
+        let id = dataStore.selectedAccountId
+        if let acc = dataStore.accounts.first(where: { TradeDataStore.isSameAccountId($0.id, id) }) {
+            return cleanName(acc)
         }
-        if let first = dataStore.visibleAccounts.first {
-            let title = first.name.isEmpty ? "\(first.broker.isEmpty ? "Standard" : first.broker) Account" : first.name
-            return Formatters.cleanAccountName(title, balance: first.initialBalance)
+        if dataStore.visibleAccounts.count == 1, let only = dataStore.visibleAccounts.first {
+            return cleanName(only)
         }
-        return "Trading Account"
+        return "All accounts"
     }
 }

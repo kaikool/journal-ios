@@ -93,11 +93,14 @@ public struct NavigationDrawerView: View {
         if dataStore.isSyncing || syncManager.isSyncing {
             return ("Syncing…", AppColors.brand)
         }
-        if dataStore.lastSyncError != nil {
+        if let error = dataStore.lastSyncError, !error.lowercased().contains("cancel") {
             return ("Sync failed · tap Sync to retry", AppColors.loss)
         }
-        if syncManager.lastSyncDate ?? dataStore.lastSyncDate != nil {
+        if dataStore.lastSyncDate != nil || syncManager.lastSyncDate != nil {
             return (syncManager.formattedLastSyncTime, AppColors.profit)
+        }
+        if let summary = dataStore.lastSyncSummary, summary.lowercased().contains("no connections") {
+            return ("Sync not set up · open Settings", AppColors.secondaryText)
         }
         return ("Not synced yet", AppColors.secondaryText)
     }
@@ -158,10 +161,20 @@ public struct NavigationDrawerView: View {
     
     /// The pages are viewed either in one account or in all of them. "all", the default id and an id
     /// that matches no visible account all mean every visible account, as in the trade list.
+    private var onlyVisibleAccount: Account? {
+        dataStore.visibleAccounts.count == 1 ? dataStore.visibleAccounts.first : nil
+    }
+
     private var scopedAccount: Account? {
         let id = dataStore.selectedAccountId
-        guard !id.isEmpty, id != "all", id != "default-acc" else { return nil }
-        return dataStore.visibleAccounts.first { $0.id.isEquivalentAccountId(to: id) }
+        guard !id.isEmpty, id != "all", id != "default-acc" else {
+            return onlyVisibleAccount
+        }
+        // A hidden or archived account can still be the scope, so all accounts are searched.
+        if let match = dataStore.accounts.first(where: { $0.id.isEquivalentAccountId(to: id) }) {
+            return match
+        }
+        return onlyVisibleAccount
     }
     
     private func shortName(_ raw: String) -> String {
@@ -421,8 +434,16 @@ public struct NavigationDrawerView: View {
                         .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
             }
+            .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
             .padding(.horizontal, isOn && !title.isEmpty ? 12 : 0)
             .frame(minWidth: 44, minHeight: 40)
+            // Same selected look as the dock: a tinted capsule opens up around the symbol and its state.
+            .background {
+                if isOn && !title.isEmpty {
+                    Capsule()
+                        .fill(AppColors.brand.opacity(colorScheme == .dark ? 0.32 : 0.18))
+                }
+            }
             .contentShape(Rectangle())
             .animation(AppAnimations.springStandard, value: isOn)
         }

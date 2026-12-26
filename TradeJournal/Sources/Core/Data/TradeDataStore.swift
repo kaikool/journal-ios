@@ -61,7 +61,17 @@ public final class TradeDataStore: ObservableObject {
     @Published public var isSyncing: Bool = false
     @Published public var lastSyncError: String? = nil
     @Published public var lastSyncSummary: String? = nil
-    @Published public var lastSyncDate: Date? = nil
+    /// Kept across launches, so the side panel can still say when the data was last synced after a
+    /// restart in which no sync has run yet.
+    @Published public var lastSyncDate: Date? = UserDefaults.standard.object(forKey: "tradejournal.lastSyncDate") as? Date {
+        didSet {
+            if let lastSyncDate {
+                UserDefaults.standard.set(lastSyncDate, forKey: "tradejournal.lastSyncDate")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "tradejournal.lastSyncDate")
+            }
+        }
+    }
     @Published public internal(set) var isLoaded: Bool = false
     
     internal var executionHashes: Set<String> = []
