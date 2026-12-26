@@ -77,6 +77,9 @@ public struct ProgressRoutinesView: View {
             .padding(.top, 14)
             .padding(.bottom, 88)
         }
+        .refreshable {
+            await dataStore.performGlobalSync()
+        }
         .onReceive(env.$requestNewRoutine) { requested in
             if requested {
                 env.requestNewRoutine = false

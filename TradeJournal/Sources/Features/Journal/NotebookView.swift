@@ -69,6 +69,9 @@ public struct NotebookView: View {
             .padding(.top, 12)
             .padding(.bottom, 88)
         }
+        .refreshable {
+            await dataStore.performGlobalSync()
+        }
         .onReceive(env.$requestNewNote) { requested in
             if requested {
                 env.requestNewNote = false

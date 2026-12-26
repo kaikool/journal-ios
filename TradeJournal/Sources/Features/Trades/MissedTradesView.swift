@@ -50,6 +50,9 @@ public struct MissedTradesView: View {
             .padding(.top, 12)
             .padding(.bottom, 88)
         }
+        .refreshable {
+            await dataStore.performGlobalSync()
+        }
         .onReceive(env.$requestNewMissedTrade) { requested in
             if requested {
                 env.requestNewMissedTrade = false

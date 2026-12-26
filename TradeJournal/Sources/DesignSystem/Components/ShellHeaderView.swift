@@ -63,7 +63,7 @@ public struct ShellHeaderView: View {
                 trailingActionSlot
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.vertical, 4)
             .frame(minHeight: 50)
             
             // Row 2: Dynamic Sub-Bar Slot (Seamlessly inside the same frosted glass container)
@@ -304,8 +304,8 @@ public struct ShellHeaderView: View {
     @ViewBuilder
     private var trailingActionSlot: some View {
         HStack(spacing: 8) {
-            // Subtle Live Realtime indicator dot (tap to open Connections)
-            realtimeStatusDot
+            // Compact realtime connection status pill (tap to open Connections)
+            realtimeStatusPill
             
             // Optional Search Toggle Button for Searchable Screens
             if hasSearchCapability {
@@ -315,11 +315,10 @@ public struct ShellHeaderView: View {
             switch env.selectedTab {
             case .dashboard:
                 notificationBellButton
-                syncActionButton
                 aiScannerButton
                 
             case .trades:
-                syncActionButton
+                EmptyView()
                 
             case .journal:
                 primaryActionButton(title: "Today", icon: "sun.max.fill") {
@@ -357,7 +356,7 @@ public struct ShellHeaderView: View {
                 }
                 
             case .propFirms:
-                syncActionButton
+                EmptyView()
                 
             default:
                 aiScannerButton
@@ -369,16 +368,6 @@ public struct ShellHeaderView: View {
     
     private func primaryActionButton(title: String, icon: String = "plus", action: @escaping () -> Void) -> some View {
         AppActionPill(title, icon: icon, action: action)
-    }
-    
-    private var syncActionButton: some View {
-        AppActionPill(dataStore.isSyncing ? "Syncing" : "Sync", icon: "arrow.triangle.2.circlepath") {
-            NativeHaptics.mediumImpact()
-            Task {
-                await dataStore.performGlobalSync()
-            }
-        }
-        .disabled(dataStore.isSyncing)
     }
     
     private var searchToggleButton: some View {
@@ -410,12 +399,19 @@ public struct ShellHeaderView: View {
     
     // MARK: - Trailing Action Buttons
     
-    private var realtimeStatusDot: some View {
-        let dotColor: Color = {
+    private var realtimeStatusPill: some View {
+        let pillColor: Color = {
             switch realtime.state {
             case .connected: return AppColors.profit
             case .connecting, .reconnecting: return AppColors.brand
-            case .disconnected: return AppColors.secondaryText.opacity(0.6)
+            case .disconnected: return AppColors.secondaryText
+            }
+        }()
+        let pillLabel: String = {
+            switch realtime.state {
+            case .connected: return "Live"
+            case .connecting, .reconnecting: return "Linking"
+            case .disconnected: return "Offline"
             }
         }()
         return Button {
@@ -423,14 +419,28 @@ public struct ShellHeaderView: View {
             env.settingsActiveSection = .connections
             env.selectedTab = .settings
         } label: {
-            Circle()
-                .fill(dotColor)
-                .frame(width: 8, height: 8)
-                .padding(6)
-                .contentShape(Circle())
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(pillColor)
+                    .frame(width: 7, height: 7)
+                Text(pillLabel)
+                    .font(AppTypography.captionMicro.weight(.semibold))
+                    .foregroundColor(pillColor)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(pillColor.opacity(0.12))
+            .clipShape(Capsule())
+            .overlay(
+                Capsule().stroke(pillColor.opacity(0.28), lineWidth: 0.5)
+            )
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(PlainButtonStyle())
-        .accessibilityLabel("Realtime status: \(realtime.state.rawValue)")
+        .buttonStyle(ApplePressableButtonStyle())
+        .accessibilityLabel("Realtime status: \(pillLabel)")
+        .accessibilityHint("Opens Connection settings")
     }
     
     private var notificationBellButton: some View {

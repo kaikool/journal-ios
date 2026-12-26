@@ -39,6 +39,9 @@ public struct PlaybooksView: View {
             .padding(.top, 14)
             .padding(.bottom, 88)
         }
+        .refreshable {
+            await dataStore.performGlobalSync()
+        }
         .onReceive(env.$requestNewPlaybook) { requested in
             if requested {
                 env.requestNewPlaybook = false

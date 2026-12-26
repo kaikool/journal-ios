@@ -108,6 +108,9 @@ public struct AccountsManagerView: View {
             .padding(.top, 10)
             .padding(.bottom, 88)
         }
+        .refreshable {
+            await dataStore.performGlobalSync()
+        }
         .onReceive(env.$requestNewAccount) { requested in
             if requested {
                 env.requestNewAccount = false

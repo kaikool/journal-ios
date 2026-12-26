@@ -178,6 +178,9 @@ public struct PropFirmLedgerView: View {
             .padding(.top, 12)
             .padding(.bottom, 88)
         }
+        .refreshable {
+            await dataStore.performGlobalSync()
+        }
         .scrollDismissesKeyboard(.interactively)
         .background(AppColors.background)
         .sheet(isPresented: $showNewAccountSheet) {

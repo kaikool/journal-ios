@@ -336,8 +336,6 @@ public struct DashboardView: View {
         
         ScrollView {
             LazyVStack(spacing: 12) {
-                syncNotificationSection
-                
                 if isEditingLayout {
                     reorderBanner
                 }
@@ -673,38 +671,6 @@ public struct DashboardView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 32)
-        }
-    }
-    
-    // MARK: - Sync Notifications
-    
-    @ViewBuilder
-    private var syncNotificationSection: some View {
-        if let summary = dataStore.lastSyncSummary {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(AppColors.profit)
-                Text(summary)
-                    .font(AppTypography.caption)
-                    .foregroundColor(AppColors.primaryText)
-                Spacer()
-                ModalCloseButton(action: { dataStore.lastSyncSummary = nil })
-            }
-            .appSubCardStyle(cornerRadius: 10, padding: 10)
-        }
-        
-        if let err = dataStore.lastSyncError {
-            HStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundColor(AppColors.loss)
-                Text(err)
-                    .font(AppTypography.caption)
-                    .foregroundColor(AppColors.primaryText)
-                    .lineLimit(2)
-                Spacer()
-                ModalCloseButton(action: { dataStore.lastSyncError = nil })
-            }
-            .appSubCardStyle(cornerRadius: 10, padding: 10)
         }
     }
 }

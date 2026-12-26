@@ -2,15 +2,10 @@ import SwiftUI
 
 public struct RootTabView: View {
     @EnvironmentObject private var env: AppEnvironment
-    @ObservedObject private var dataStore = TradeDataStore.shared
     @Environment(\.colorScheme) private var systemColorScheme
     
     private var isDark: Bool {
         (env.colorScheme ?? systemColorScheme) == .dark
-    }
-    
-    private var openTradesCount: Int {
-        dataStore.filteredTrades.filter { $0.status == .open }.count
     }
     
     public init() {}
@@ -55,8 +50,12 @@ public struct RootTabView: View {
                     transaction.animation = nil
                 }
                 .safeAreaInset(edge: .top, spacing: 0) {
-                    // Shell Header Bar with ultraThinMaterial blur (data scrolls underneath)
-                    ShellHeaderView()
+                    VStack(spacing: 0) {
+                        // Shell Header Bar with ultraThinMaterial blur (data scrolls underneath)
+                        ShellHeaderView()
+                        // Unified sync progress / success / error feedback
+                        GlobalSyncBannerView()
+                    }
                 }
                 
                 // Layer 2: Quick Bottom Bar floating with translucent glassmorphism (content glides underneath)
@@ -81,7 +80,7 @@ public struct RootTabView: View {
             bottomBarItem(tab: .dashboard, label: "Dashboard", icon: "square.grid.2x2", selectedIcon: "square.grid.2x2.fill")
             bottomBarItem(tab: .calendar, label: "Calendar", icon: "calendar", selectedIcon: "calendar.badge.clock")
             bottomBarItem(tab: .journal, label: "Journal", icon: "book.closed", selectedIcon: "book.closed.fill")
-            bottomBarItem(tab: .trades, label: "Trades", icon: "list.bullet.rectangle", selectedIcon: "list.bullet.rectangle.fill", badgeCount: openTradesCount)
+            bottomBarItem(tab: .trades, label: "Trades", icon: "list.bullet.rectangle", selectedIcon: "list.bullet.rectangle.fill")
             bottomBarItem(tab: .reports, label: "Reports", icon: "chart.bar", selectedIcon: "chart.bar.xaxis")
             
             // Menu / More button (icon-only)
@@ -125,7 +124,7 @@ public struct RootTabView: View {
         .padding(.bottom, 6)
     }
     
-    private func bottomBarItem(tab: AppTab, label: String, icon: String, selectedIcon: String, badgeCount: Int = 0) -> some View {
+    private func bottomBarItem(tab: AppTab, label: String, icon: String, selectedIcon: String) -> some View {
         let isSelected = env.selectedTab == tab
         
         return Button {
@@ -137,30 +136,20 @@ public struct RootTabView: View {
                 NotificationCenter.default.post(name: .appScrollToTop, object: tab)
             }
         } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(systemName: isSelected ? selectedIcon : icon)
-                    .font(AppTypography.iconMedium)
-                    .scaleEffect(isSelected ? 1.08 : 1.0)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 44)
-                
-                if badgeCount > 0 {
-                    Circle()
-                        .fill(AppColors.profit)
-                        .frame(width: 7, height: 7)
-                        .padding(.top, 9)
-                        .padding(.trailing, 14)
-                }
-            }
-            .foregroundColor(isSelected ? AppColors.brand : AppColors.secondaryText)
-            .background(
-                Capsule()
-                    .fill(isSelected ? AppColors.brand.opacity(isDark ? 0.18 : 0.12) : Color.clear)
-            )
-            .animation(AppAnimations.springQuick, value: isSelected)
+            Image(systemName: isSelected ? selectedIcon : icon)
+                .font(AppTypography.iconMedium)
+                .scaleEffect(isSelected ? 1.08 : 1.0)
+                .frame(maxWidth: .infinity)
+                .frame(height: 44)
+                .foregroundColor(isSelected ? AppColors.brand : AppColors.secondaryText)
+                .background(
+                    Capsule()
+                        .fill(isSelected ? AppColors.brand.opacity(isDark ? 0.18 : 0.12) : Color.clear)
+                )
+                .animation(AppAnimations.springQuick, value: isSelected)
         }
         .buttonStyle(ApplePressableButtonStyle())
-        .accessibilityLabel(badgeCount > 0 ? "\(label) tab, \(badgeCount) open" : "\(label) tab")
+        .accessibilityLabel("\(label) tab")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }
