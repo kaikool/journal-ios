@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Standardized Section / Card Header with uppercase tracking, optional leading icon, badge, trailing badge, and trailing action button.
 public struct AppSectionHeader: View {
+    @Environment(\.appGlass) private var appGlass
     public let title: String
     public let icon: String?
     public let badge: String?
@@ -89,7 +90,7 @@ public struct AppSectionHeader: View {
                         }
                     }
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.glass(appGlass))
                 .tint(actionColor)
             }
         }

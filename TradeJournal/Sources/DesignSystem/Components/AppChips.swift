@@ -69,14 +69,15 @@ public struct AppFilterChip: View {
 
 /// Applies the chip's glass: prominent tinted glass when selected, plain interactive glass otherwise.
 private struct GlassChip: ViewModifier {
+    @Environment(\.appGlass) private var appGlass
     let isSelected: Bool
     let tint: Color
     
     func body(content: Content) -> some View {
         if isSelected {
-            content.glassEffect(.regular.tint(tint).interactive(), in: Capsule())
+            content.glassEffect(appGlass.tint(tint).interactive(), in: Capsule())
         } else {
-            content.glassEffect(.regular.interactive(), in: Capsule())
+            content.glassEffect(appGlass.interactive(), in: Capsule())
         }
     }
 }

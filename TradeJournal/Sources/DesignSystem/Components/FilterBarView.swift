@@ -112,6 +112,7 @@ public enum JournalTimeRange: String, CaseIterable, Identifiable {
 /// - Filters trigger button with active filter badge count
 /// - Right-aligned action buttons slot
 public struct FilterBarView<Actions: View>: View {
+    @Environment(\.appGlass) private var appGlass
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var dataStore = TradeDataStore.shared
     @Binding private var selectedRange: JournalTimeRange
@@ -187,7 +188,7 @@ public struct FilterBarView<Actions: View>: View {
                 .minimumScaleFactor(0.85)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(appGlass, in: Capsule())
             
             Spacer(minLength: 4)
             
@@ -251,7 +252,7 @@ public struct FilterBarView<Actions: View>: View {
             .padding(.vertical, 6)
         }
         // Interactive glass, like the filter chips next to it.
-        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .glassEffect(appGlass.interactive(), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
     
     private func accountMenuItemLabel(acc: Account) -> some View {
@@ -294,7 +295,7 @@ public struct FilterBarView<Actions: View>: View {
             }
         }
         .padding(2.5)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .glassEffect(appGlass, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .fixedSize(horizontal: true, vertical: false)
         .gesture(
             DragGesture(minimumDistance: 15, coordinateSpace: .local)

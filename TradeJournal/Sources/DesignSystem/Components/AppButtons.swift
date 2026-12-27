@@ -18,6 +18,7 @@ fileprivate let glassTint = AppColors.primaryText
 
 /// Standardized Apple HIG Trading Terminal button with spring physics and haptics
 public struct AppButton: View {
+    @Environment(\.appGlass) private var appGlass
     public enum Style {
         case primary, secondary, outline, destructive
     }
@@ -84,9 +85,9 @@ public struct AppButton: View {
             case .primary:
                 button.buttonStyle(.glassProminent).tint(AppColors.brand)
             case .destructive:
-                button.buttonStyle(.glass).tint(AppColors.loss)
+                button.buttonStyle(.glass(appGlass)).tint(AppColors.loss)
             case .secondary, .outline:
-                button.buttonStyle(.glass).tint(glassTint)
+                button.buttonStyle(.glass(appGlass)).tint(glassTint)
             }
         }
         .frame(maxWidth: fullWidth ? .infinity : nil)
@@ -144,6 +145,7 @@ public struct AppPrimaryButton: View {
 }
 
 public struct AppSecondaryButton: View {
+    @Environment(\.appGlass) private var appGlass
     let title: String
     let icon: String?
     let isEnabled: Bool
@@ -183,7 +185,7 @@ public struct AppSecondaryButton: View {
                     .minimumScaleFactor(0.85)
             }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(isEnabled ? glassTint : AppColors.secondaryText)
         .frame(maxWidth: fullWidth ? .infinity : nil)
         .disabled(!isEnabled)
@@ -191,6 +193,7 @@ public struct AppSecondaryButton: View {
 }
 
 public struct AppDestructiveButton: View {
+    @Environment(\.appGlass) private var appGlass
     let title: String
     let icon: String?
     let fullWidth: Bool
@@ -227,13 +230,14 @@ public struct AppDestructiveButton: View {
                     .minimumScaleFactor(0.85)
             }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(AppColors.loss)
         .frame(maxWidth: fullWidth ? .infinity : nil)
     }
 }
 
 public struct AppIconPodButton: View {
+    @Environment(\.appGlass) private var appGlass
     let icon: String
     let color: Color
     let size: CGFloat
@@ -262,7 +266,7 @@ public struct AppIconPodButton: View {
             Image(systemName: icon)
                 .font(size <= 32 ? AppTypography.actionButtonCompact : AppTypography.actionButton)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(color)
         .accessibilityLabel(label.isEmpty ? icon : label)
     }
@@ -270,6 +274,7 @@ public struct AppIconPodButton: View {
 
 /// Standardized Apple HIG Action Pill for navigation and filter bars (e.g. Add Trade, View my day, Ask AI).
 public struct AppActionPill: View {
+    @Environment(\.appGlass) private var appGlass
     private let title: String
     private let icon: String?
     private let isPrimary: Bool
@@ -312,7 +317,7 @@ public struct AppActionPill: View {
             if isPrimary {
                 button.buttonStyle(.glassProminent).tint(AppColors.brand)
             } else {
-                button.buttonStyle(.glass).tint(glassTint)
+                button.buttonStyle(.glass(appGlass)).tint(glassTint)
             }
         }
         .fixedSize()
@@ -321,6 +326,7 @@ public struct AppActionPill: View {
 
 /// Standardized Apple HIG Back Button for sub-pages and pushed navigation.
 public struct AppBackButton: View {
+    @Environment(\.appGlass) private var appGlass
     private let title: String?
     private let action: () -> Void
     
@@ -343,7 +349,7 @@ public struct AppBackButton: View {
                 }
             }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(glassTint)
         .frame(minWidth: 44, minHeight: 44)
         .zIndex(999)
@@ -352,6 +358,7 @@ public struct AppBackButton: View {
 
 /// Standardized Apple HIG Action Pill Navigation Link (e.g. View my day).
 public struct AppActionPillLink<Destination: View>: View {
+    @Environment(\.appGlass) private var appGlass
     private let title: String
     private let icon: String?
     private let isPrimary: Bool
@@ -387,7 +394,7 @@ public struct AppActionPillLink<Destination: View>: View {
             if isPrimary {
                 link.buttonStyle(.glassProminent).tint(AppColors.brand)
             } else {
-                link.buttonStyle(.glass).tint(glassTint)
+                link.buttonStyle(.glass(appGlass)).tint(glassTint)
             }
         }
         .fixedSize()
@@ -397,6 +404,7 @@ public struct AppActionPillLink<Destination: View>: View {
 /// Standardized Apple HIG Action Menu Pill for top action slot with a dropdown menu (e.g. Prop Firm "New").
 /// A menu has no system glass style, so its label carries the glass itself.
 public struct AppActionMenu<MenuContent: View>: View {
+    @Environment(\.appGlass) private var appGlass
     private let title: String
     private let icon: String?
     private let isPrimary: Bool
@@ -436,9 +444,9 @@ public struct AppActionMenu<MenuContent: View>: View {
         
         return Group {
             if isPrimary {
-                menu.glassEffect(.regular.tint(AppColors.brand).interactive(), in: .capsule)
+                menu.glassEffect(appGlass.tint(AppColors.brand).interactive(), in: .capsule)
             } else {
-                menu.glassEffect(.regular.interactive(), in: .capsule)
+                menu.glassEffect(appGlass.interactive(), in: .capsule)
             }
         }
         .fixedSize()

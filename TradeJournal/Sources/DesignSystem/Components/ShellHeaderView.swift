@@ -6,6 +6,7 @@ import SwiftUI
 /// - Quick AI Scanner action button for instant pre-trade analysis from any screen
 /// - Transparent: no band behind the title; the controls alone carry glass
 public struct ShellHeaderView: View {
+    @Environment(\.appGlass) private var appGlass
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
 
@@ -61,7 +62,7 @@ public struct ShellHeaderView: View {
                 .padding(.horizontal, 12)
                 .frame(height: 36)
                 // The search field is a glass capsule, like the buttons around it.
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(appGlass, in: Capsule())
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -127,7 +128,7 @@ Button {
             
     .contentShape(Capsule())
             
-    .glassEffect(.regular.interactive(), in: Capsule())
+    .glassEffect(appGlass.interactive(), in: Capsule())
             
 }
             
@@ -229,7 +230,7 @@ Button {
             Image(systemName: env.isSearchActive ? "xmark" : "magnifyingglass")
                 .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(env.isSearchActive ? AppColors.brand : AppColors.secondaryText)
     }
     
@@ -252,7 +253,7 @@ Button {
                     }
                 }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(AppColors.secondaryText)
         .accessibilityLabel("Open notifications")
     }
@@ -265,7 +266,7 @@ Button {
             Image(systemName: "sparkles")
                 .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(AppColors.brand)
         .accessibilityLabel("Open AI Pre-Trade Analysis")
     }

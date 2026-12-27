@@ -3,6 +3,14 @@ import SwiftUI
 import UIKit
 #endif
 
+extension EnvironmentValues {
+    /// Keep standard glass contrast in light mode and for accessibility preferences.
+    var appGlass: Glass {
+        colorScheme == .dark && !accessibilityReduceTransparency && colorSchemeContrast == .standard
+            ? .clear : .regular
+    }
+}
+
 extension Color {
     public init(hex: String) {
         let hex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)

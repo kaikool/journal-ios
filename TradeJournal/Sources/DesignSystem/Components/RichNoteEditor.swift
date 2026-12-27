@@ -10,6 +10,7 @@ import SwiftUI
 // - Smart Default Mode: Defaults to Preview if note has content; defaults to Edit if note is empty
 // - Live Mode switch: Edit (Office tools) <-> Preview (exact AI Markdown typography)
 public struct RichNoteEditor: View {
+    @Environment(\.appGlass) private var appGlass
     @Binding public var text: String
     public var placeholder: String
     public var minHeight: CGFloat
@@ -151,7 +152,7 @@ public struct RichNoteEditor: View {
                 .font(font)
                 .italic(isItalic)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(isActive ? AppColors.brand : AppColors.primaryText)
     }
 
@@ -168,7 +169,7 @@ public struct RichNoteEditor: View {
             Image(systemName: systemName)
                 .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(isActive ? AppColors.brand : AppColors.primaryText)
     }
     

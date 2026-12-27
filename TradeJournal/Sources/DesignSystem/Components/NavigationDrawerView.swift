@@ -12,6 +12,7 @@ import UIKit
 /// - Footer: one glass capsule with three symbols that show their state by changing shape
 ///   (sync turns while it runs, privacy is an open or closed lock, theme is a sun or a moon)
 public struct NavigationDrawerView: View {
+    @Environment(\.appGlass) private var appGlass
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
     @ObservedObject private var syncManager = SyncManager.shared
@@ -172,7 +173,7 @@ public struct NavigationDrawerView: View {
                 Image(systemName: "xmark")
                     .font(AppTypography.actionButtonCompact)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.glass(appGlass))
             .tint(AppColors.secondaryText)
             .accessibilityLabel("Close navigation drawer")
         }
@@ -320,7 +321,7 @@ public struct NavigationDrawerView: View {
         }
         .buttonStyle(ApplePressableButtonStyle())
         // The account row is a glass tile, like the footer capsule below it.
-        .glassEffect(.regular, in: .rect(cornerRadius: 14))
+        .glassEffect(appGlass, in: .rect(cornerRadius: 14))
         .accessibilityLabel("Viewing \(scopeTitle), \(scopeDetail)")
         .accessibilityHint("Opens the account switcher")
     }
@@ -448,7 +449,7 @@ public struct NavigationDrawerView: View {
             }
         }
         .padding(.horizontal, 6)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(appGlass, in: .capsule)
         .frame(maxWidth: .infinity)
         .padding(.top, 10)
         .padding(.bottom, max(AppSafeArea.bottomInset, 10))

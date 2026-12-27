@@ -140,6 +140,7 @@ public struct AppBadge: View {
 
 /// Standardized menu picker chip: interactive glass with the selection and a chevron.
 public struct AppleMenuChip<Content: View>: View {
+    @Environment(\.appGlass) private var appGlass
     private let title: String
     private let selectionText: String
     private let icon: String?
@@ -185,7 +186,7 @@ public struct AppleMenuChip<Content: View>: View {
             .padding(.horizontal, 10)
             .frame(height: 34)
         }
-        .glassEffect(.regular.interactive(), in: Capsule())
+        .glassEffect(appGlass.interactive(), in: Capsule())
         .buttonStyle(ApplePressableButtonStyle())
     }
 }

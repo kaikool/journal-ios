@@ -4,19 +4,20 @@ import SwiftUI
 /// tabs, notebook folders and the calendar month. They are part of the page body and sit below the
 /// shell header, so the header stays a title bar with page actions.
 public struct ShellSubBarView: View {
+    @Environment(\.appGlass) private var appGlass
     @EnvironmentObject private var env: AppEnvironment
     @ObservedObject private var dataStore = TradeDataStore.shared
     
     public init() {}
     
     public var body: some View {
-        VStack(spacing: 0) {
+        if hasSubBar {
             subBarSlot
+                .padding(.top, 6)
+                .frame(maxWidth: .infinity)
         }
-        .padding(.top, 6)
-        .frame(maxWidth: .infinity)
     }
-        private var hasSubBar: Bool {
+    private var hasSubBar: Bool {
         switch env.selectedTab {
         case .settings, .reports, .propFirms, .notebook, .calendar, .accounts:
             return true
@@ -65,12 +66,8 @@ public struct ShellSubBarView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .background(AppColors.secondaryBackground.opacity(0.75))
-            .clipShape(Capsule())
-            .overlay(
-                Capsule().stroke(AppColors.border.opacity(0.6), lineWidth: 0.6)
-            )
-            
+            .glassEffect(appGlass, in: Capsule())
+
             Spacer()
             
             AppIconPodButton(icon: "chevron.right", color: AppColors.primaryText, label: "Next month") {

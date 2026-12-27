@@ -4,6 +4,7 @@ import SwiftUI
 /// one piece of glass and the selected segment is a capsule tinted with the brand colour, as on the
 /// dock. Spring physics, matched geometry highlight and haptic feedback are kept.
 public struct AppSegmentedBar<T: Hashable>: View {
+    @Environment(\.appGlass) private var appGlass
     @Binding private var selection: T
     private let items: [T]
     private let titleFor: (T) -> String
@@ -58,7 +59,7 @@ public struct AppSegmentedBar<T: Hashable>: View {
                 .frame(height: height)
             }
         }
-        .glassEffect(.regular, in: trackShape)
+        .glassEffect(appGlass, in: trackShape)
     }
     
     @ViewBuilder
@@ -112,6 +113,7 @@ public struct AppSegmentedBar<T: Hashable>: View {
 /// Both choices are glass buttons: the selected one is prominent glass tinted with its colour and the
 /// other is plain glass.
 public struct AppBinarySegmentedToggle<T: Equatable>: View {
+    @Environment(\.appGlass) private var appGlass
     @Binding private var selection: T
     private let firstOption: T
     private let firstTitle: String
@@ -159,9 +161,9 @@ public struct AppBinarySegmentedToggle<T: Equatable>: View {
         
         return Group {
             if isSelected {
-                label.glassEffect(.regular.tint(tint).interactive(), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                label.glassEffect(appGlass.tint(tint).interactive(), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             } else {
-                label.glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                label.glassEffect(appGlass.interactive(), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }
     }

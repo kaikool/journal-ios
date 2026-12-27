@@ -20,6 +20,7 @@ extension ToolbarContent {
 
 // MARK: - Circular Dismiss Button (xmark)
 public struct ModalDismissButton: View {
+    @Environment(\.appGlass) private var appGlass
     let action: () -> Void
     
     public init(action: @escaping () -> Void) {
@@ -34,7 +35,7 @@ public struct ModalDismissButton: View {
             Image(systemName: "xmark")
                 .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(AppColors.secondaryText)
         .accessibilityLabel("Close")
     }
@@ -42,6 +43,7 @@ public struct ModalDismissButton: View {
 
 // MARK: - Circular Back Button (chevron.left)
 public struct ModalBackButton: View {
+    @Environment(\.appGlass) private var appGlass
     let action: () -> Void
     
     public init(action: @escaping () -> Void) {
@@ -56,7 +58,7 @@ public struct ModalBackButton: View {
             Image(systemName: "chevron.left")
                 .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(AppColors.primaryText)
         .accessibilityLabel("Back")
     }
@@ -64,6 +66,7 @@ public struct ModalBackButton: View {
 
 // MARK: - Destructive Action / Delete Button (trash or pill)
 public struct ModalDeleteButton: View {
+    @Environment(\.appGlass) private var appGlass
     let title: String?
     let action: () -> Void
     
@@ -91,7 +94,7 @@ public struct ModalDeleteButton: View {
                 }
             }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(AppColors.loss)
         .accessibilityLabel(title ?? "Delete")
     }
@@ -133,6 +136,7 @@ public struct ModalPrimaryButton: View {
 
 // MARK: - Secondary Cancel Button
 public struct ModalSecondaryButton: View {
+    @Environment(\.appGlass) private var appGlass
     let title: String
     let action: () -> Void
     
@@ -149,13 +153,14 @@ public struct ModalSecondaryButton: View {
             Text(title)
                 .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(AppColors.primaryText)
     }
 }
 
 // MARK: - Circular Icon Action Button (e.g. AI Coach, Edit, Settings)
 public struct ModalIconButton: View {
+    @Environment(\.appGlass) private var appGlass
     let icon: String
     let color: Color
     let label: String
@@ -176,7 +181,7 @@ public struct ModalIconButton: View {
             Image(systemName: icon)
                 .font(AppTypography.actionButtonCompact)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.glass(appGlass))
         .tint(color)
         .accessibilityLabel(label.isEmpty ? icon : label)
     }

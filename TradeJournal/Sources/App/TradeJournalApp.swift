@@ -1,6 +1,7 @@
 import SwiftUI
 
 public struct RootTabView: View {
+    @Environment(\.appGlass) private var appGlass
     @EnvironmentObject private var env: AppEnvironment
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -33,10 +34,7 @@ public struct RootTabView: View {
             // Main Application Content Canvas with Layered Parallax Scale
             ZStack(alignment: .bottom) {
                 // Layer 1: Edge-to-edge Content Canvas with translucent scroll-through header
-                VStack(spacing: 0) {
-                    // Page-level tabs are part of the page body, below the header.
-                    ShellSubBarView()
-                    ZStack {
+                ZStack {
                     switch env.selectedTab {
                     case .dashboard:
                         DashboardView()
@@ -66,19 +64,22 @@ public struct RootTabView: View {
                         SettingsView()
                     }
                 }
-                }
                 // iPad: the content stays a readable centred column instead of a phone layout stretched edge to edge.
                 .frame(maxWidth: horizontalSizeClass == .regular ? 760 : .infinity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transaction { transaction in
                     transaction.animation = nil
                 }
+                // Keep the initial content clear of the controls, but let it scroll
+                // behind the entire header and status bar without an edge blur.
+                .scrollEdgeEffectHidden(true, for: .top)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     VStack(spacing: 0) {
-                        // Shell Header Bar with ultraThinMaterial blur (data scrolls underneath)
                         ShellHeaderView()
                         // Unified sync progress / success / error feedback
                         GlobalSyncBannerView()
+                        ShellSubBarView()
+                            .frame(maxWidth: horizontalSizeClass == .regular ? 760 : .infinity)
                     }
                 }
                 
@@ -115,7 +116,7 @@ public struct RootTabView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
         // Native Liquid Glass: the page glides under the dock and is refracted by it.
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(appGlass, in: .capsule)
         .shadow(color: Color.black.opacity(isDark ? 0.35 : 0.10), radius: isDark ? 12 : 8, x: 0, y: isDark ? 5 : 3)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
