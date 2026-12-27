@@ -225,32 +225,19 @@ private struct InteractiveDrawerOverlay: View {
     
     private let drawerWidth: CGFloat = 300
     
-    // Unified offset: strictly continuous from finger position to target state
-    private var drawerOffset: CGFloat {
-        if env.isDrawerOpen {
-            // Open: dragOffset is <= 0 (user swiping left to close)
-            return min(0, max(-drawerWidth, dragOffset))
-        } else {
-            // Closed: dragOffset is >= 0 (user dragging right to open)
-            return min(0, -drawerWidth + max(0, dragOffset))
-        }
+    // Use one value for the panel and both shadows across the drag-to-spring handoff.
+    private var visibleWidth: CGFloat {
+        let restingWidth = env.isDrawerOpen ? drawerWidth : 0
+        return min(drawerWidth, max(0, restingWidth + dragOffset))
     }
-    
-    private var scrimOpacity: Double {
-        if env.isDrawerOpen {
-            let progress = max(0, min(1, (drawerWidth + dragOffset) / drawerWidth))
-            return Double(progress) * 0.45
-        } else {
-            let progress = max(0, min(1, dragOffset / drawerWidth))
-            return Double(progress) * 0.45
-        }
-    }
-    
+
+    private var progress: Double { Double(visibleWidth / drawerWidth) }
+
     var body: some View {
         ZStack(alignment: .leading) {
             // Scrim backdrop
             Color.black
-                .opacity(scrimOpacity)
+                .opacity(progress * 0.45)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .allowsHitTesting(env.isDrawerOpen || dragOffset > 0)
@@ -262,14 +249,13 @@ private struct InteractiveDrawerOverlay: View {
                     }
                 }
             
-            // Drawer View with hardware-accelerated translation. It takes a new identity on every open,
-            // so each open starts from the live state instead of what was true when the app launched.
+            // Preserve the material, scroll position and sync state when the drag ends.
             NavigationDrawerView()
-                .id(env.isDrawerOpen)
                 .frame(width: drawerWidth)
-                .offset(x: drawerOffset)
+                .offset(x: visibleWidth - drawerWidth)
+                .accessibilityHidden(!env.isDrawerOpen)
                 .shadow(
-                    color: Color.black.opacity((env.isDrawerOpen || dragOffset > 0) ? 0.22 : 0),
+                    color: Color.black.opacity(progress * 0.22),
                     radius: 14,
                     x: 4,
                     y: 0

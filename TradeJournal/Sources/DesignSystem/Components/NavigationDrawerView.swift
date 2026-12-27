@@ -18,8 +18,7 @@ public struct NavigationDrawerView: View {
     @ObservedObject private var syncManager = SyncManager.shared
     @ObservedObject private var realtime = SupabaseRealtimeService.shared
     @Environment(\.colorScheme) private var colorScheme
-    // The panel is rebuilt from the live state on every tap and at a slow tick: changes in the
-    // observed objects were not reaching this view while it was closed.
+    // Refresh time-dependent labels without replacing the drawer or its scroll view.
     @State private var refreshToken = 0
     @State private var localSyncing = false
     @State private var isSpinnerActive = false
@@ -41,6 +40,7 @@ public struct NavigationDrawerView: View {
     ]
     
     public var body: some View {
+        let _ = refreshToken
         VStack(alignment: .leading, spacing: 0) {
             headerView
             
@@ -74,6 +74,9 @@ public struct NavigationDrawerView: View {
             if env.isDrawerOpen {
                 refreshToken += 1
             }
+        }
+        .onChange(of: env.isDrawerOpen) { _, open in
+            if open { refreshToken += 1 }
         }
         .onChange(of: isSyncRunning) { _, running in
             startSpinner(running)
