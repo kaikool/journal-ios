@@ -131,6 +131,7 @@ public struct AIMemoryRecord: Identifiable, Codable, Equatable, Sendable {
     // MARK: - Conversion from AdvisorCommitmentRecord
     public static func from(commitment: AdvisorCommitmentRecord) -> AIMemoryRecord {
         let meta: [String: String] = [
+            "accountId": commitment.accountId ?? "",
             "bias": commitment.bias,
             "plannedEntry": commitment.plannedEntry ?? "",
             "invalidationSL": commitment.invalidationSL ?? "",
@@ -165,6 +166,7 @@ public struct AIMemoryRecord: Identifiable, Codable, Equatable, Sendable {
     // MARK: - Conversion to AdvisorCommitmentRecord
     public func toAdvisorCommitmentRecord() -> AdvisorCommitmentRecord? {
         guard category == .decision else { return nil }
+        var accountId: String?
         var bias = "FLAT"
         var plannedEntry: String? = nil
         var invalidationSL: String? = nil
@@ -180,6 +182,7 @@ public struct AIMemoryRecord: Identifiable, Codable, Equatable, Sendable {
         
         if let data = metadataJson.data(using: .utf8),
            let dict = try? JSONDecoder().decode([String: String].self, from: data) {
+            accountId = dict["accountId"]?.isEmpty == false ? dict["accountId"] : nil
             bias = dict["bias"] ?? "FLAT"
             plannedEntry = dict["plannedEntry"]?.isEmpty == false ? dict["plannedEntry"] : nil
             invalidationSL = dict["invalidationSL"]?.isEmpty == false ? dict["invalidationSL"] : nil
@@ -194,7 +197,7 @@ public struct AIMemoryRecord: Identifiable, Codable, Equatable, Sendable {
             linkedTradeKey = dict["linkedTradeKey"]?.isEmpty == false ? dict["linkedTradeKey"] : nil
         }
         
-        return AdvisorCommitmentRecord(
+        var plan = AdvisorCommitmentRecord(
             id: id,
             symbol: symbol ?? "MARKET",
             timestamp: createdAt,
@@ -212,6 +215,8 @@ public struct AIMemoryRecord: Identifiable, Codable, Equatable, Sendable {
             linkedOrderTicket: linkedOrderTicket,
             linkedTradeKey: linkedTradeKey
         )
+        plan.accountId = accountId
+        return plan
     }
     
     // MARK: - Conversion from TradeLessonEvaluation (Module D)

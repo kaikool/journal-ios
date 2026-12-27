@@ -18,6 +18,7 @@ public struct AdvisorCommitmentRecord: Codable, Identifiable, Sendable {
     public let triggerCondition: String?
     public let thesisSummary: String
     public var linkedOrderTicket: String?
+    public var accountId: String? = nil
     public var linkedTradeKey: String?
     
     public init(

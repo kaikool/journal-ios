@@ -47,7 +47,7 @@ public final class TradeAICoachViewModel: ObservableObject {
     }
 
     public var linkedPreTradePlan: AdvisorCommitmentRecord? {
-        AIAdvisorMemoryEngine.shared.getCommitmentForTrade(trade) ?? AIAdvisorMemoryEngine.shared.getLatestCommitment(for: trade.symbol, beforeOrNear: trade.openedAt)
+        AIAdvisorMemoryEngine.shared.getCommitmentForTrade(trade) ?? AIAdvisorMemoryEngine.shared.getLatestCommitment(for: trade.symbol, beforeOrNear: trade.openedAt, maxLookbackHours: 0.25, accountId: trade.accountId)
     }
 
     public func onAppearLoad(dataStore: TradeDataStore) async {

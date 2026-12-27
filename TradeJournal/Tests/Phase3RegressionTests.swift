@@ -484,7 +484,7 @@ extension Phase3RegressionTests {
     }
 
     func testAdvisorReplacesUnsafeVolumeUsingAccountCurrencyAndMultiplier() {
-        let text = #"{"entry":2000,"stopLoss":1990,"volume":"10 lots"}"#
+        let text = #"{"direction":"BUY","entry":2000,"stopLoss":1990,"takeProfit1":2030,"volume":"10 lots"}"#
         let engine = AIAdvisorMemoryEngine.shared
         let context = CurrencyContext(reportingCurrency: "USD", rates: ["EUR": 2])
         let sized = engine.extractCommitment(from: text, symbol: "XAUUSD", accountBalance: 10000,
@@ -493,5 +493,47 @@ extension Phase3RegressionTests {
         let small = engine.extractCommitment(from: text, symbol: "XAUUSD", accountBalance: 100,
                                              riskPercentage: 1, context: context, accountCurrency: "USD")
         XCTAssertNil(small.volume)
+    }
+}
+
+extension Phase3RegressionTests {
+    func testForwardDirectionExcludesIncompleteOverlappingAndForeignPlans() {
+        let bars = (1...4).map { i in
+            MarketBar(timestamp: Int64(i * 900_000), open: 10, high: 12, low: 9, close: 11, volume: 1)
+        }
+        var plan = AdvisorCommitmentRecord(symbol: "TEST", timestamp: Date(timeIntervalSince1970: 20),
+                                           bias: "BUY", thesisSummary: "test")
+        plan.accountId = "A"
+        let restored = AIMemoryRecord.from(commitment: plan).toAdvisorCommitmentRecord()
+        XCTAssertEqual(restored?.accountId, "A")
+        var foreign = plan
+        foreign.accountId = "B"
+        func score(_ data: [MarketBar], at seconds: Double) -> MarketEvidence.Score {
+            MarketEvidence.score(plans: [foreign, plan, plan], account: "A", symbol: "TEST",
+                                 bars: data, now: Date(timeIntervalSince1970: seconds))
+        }
+        XCTAssertEqual(score(bars, at: 4499).evaluated, 0)
+        XCTAssertEqual(score(bars, at: 4500).evaluated, 1)
+        XCTAssertEqual(score(bars, at: 4500).correct, 1)
+        XCTAssertEqual(score(bars, at: 4500).up, 1)
+        XCTAssertEqual(score([bars[0], bars[2], bars[3]], at: 4500).evaluated, 0)
+        XCTAssertFalse(MarketEvidence.usable(bars, interval: 900, now: Date(timeIntervalSince1970: 6000)))
+        XCTAssertNotEqual(AICoachSessionStore.planKey(account: "A", symbol: "TEST"),
+                          AICoachSessionStore.planKey(account: "B", symbol: "TEST"))
+    }
+
+    func testInvalidOrAbstainingPlanCannotBecomeActionable() {
+        for text in [
+            #"{"direction":"BUY","entry":100,"stopLoss":101,"takeProfit1":110}"#,
+            #"{"direction":"SELL","entry":100,"stopLoss":101,"takeProfit1":110}"#,
+            #"{"direction":"FLAT","entry":100,"stopLoss":99,"takeProfit1":110}"#,
+            "Direction: BUY\nEntry: 100\nStop Loss: 99\nTP1: 110"
+        ] {
+            let plan = AIAdvisorMemoryEngine.shared.extractCommitment(
+                from: text, symbol: "TEST", accountBalance: 10000, accountCurrency: "USD")
+            XCTAssertFalse(plan.hasActionableSetup)
+            XCTAssertNil(plan.volume)
+        }
+        XCTAssertFalse(AIReflectionTemplates.all.contains { $0.id == "prop_drawdown_guard" })
     }
 }

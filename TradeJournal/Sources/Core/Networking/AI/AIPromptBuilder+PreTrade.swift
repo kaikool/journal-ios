@@ -28,7 +28,7 @@ extension AIPromptBuilder {
         let execBars = !h1Bars.isEmpty ? h1Bars : m15Bars
         
         let currentPrice: String = {
-            if let last = execBars.last ?? h4Bars.last ?? d1Bars.last {
+            if let last = m15Bars.last ?? execBars.last ?? h4Bars.last ?? d1Bars.last {
                 return Formatters.price(last.close, symbol: symbol)
             }
             return "N/A"
@@ -46,7 +46,7 @@ extension AIPromptBuilder {
             d1PDC = Formatters.price(prevDay.close, symbol: symbol)
             
             let lookback = min(14, d1Bars.count - 1)
-            let ranges = d1Bars.suffix(lookback).map { $0.high - $0.low }
+            let ranges = d1Bars.dropLast().suffix(lookback).map { $0.high - $0.low }
             let avgRange = ranges.reduce(Decimal.zero, +) / Decimal(lookback)
             d1ADR = Formatters.price(avgRange, symbol: symbol)
         } else {
@@ -202,7 +202,7 @@ extension AIPromptBuilder {
             }
             return 0
         }()
-        let targetRiskDollarsStr = String(format: "$%.2f", (targetRiskDollars as NSDecimalNumber).doubleValue)
+        let targetRiskDollarsStr = targetRiskDollars > 0 ? Formatters.formatCurrency(targetRiskDollars, currency: sessionSummary?.accountCurrency ?? "USD") : "N/A"
         
         let contractSizingBlockVi = """
         [QUY CÁCH HỢP ĐỒNG VÀ TOÁN HỌC KHỐI LƯỢNG LỆNH (ASSET CONTRACT SIZING)]:
@@ -211,11 +211,9 @@ extension AIPromptBuilder {
         - Bước giá Pip: \(instrumentSpec.pipSize)
         - Số dư thực tế: \(realBalStr) \(equityStr)
         - Tỷ lệ rủi ro cài đặt: \(numericRisk)% vốn
-        - Ngân sách rủi ro tối đa: \(targetRiskDollarsStr) USD (Số tiền lỗ tối đa nếu chạm SL)
+        - Ngân sách rủi ro tối đa: \(targetRiskDollarsStr) (Số tiền lỗ tối đa nếu chạm SL)
         - Mục tiêu Tỷ lệ Risk/Reward tham chiếu: 1:\(String(format: "%.1f", targetRR)) (Cấu hình theo hồ sơ trader)
-        - CÔNG THỨC TOÁN HỌC TÍNH SỐ LOT:
-          Số Lot = (Số tiền rủi ro $) / (|Entry - SL| x Kích thước hợp đồng x Tỷ giá quy đổi)
-          Lưu ý: Khi đưa ra thông số Volume trong Setup, bắt buộc tính theo số tiền rủi ro \(targetRiskDollarsStr) ở trên.
+        - App tự tính lot. Không ước lượng khối lượng.
         """
         
         let contractSizingBlockEn = """
@@ -225,10 +223,9 @@ extension AIPromptBuilder {
         - Pip Size: \(instrumentSpec.pipSize)
         - Authoritative Balance: \(realBalStr) \(equityStr)
         - Configured Risk Per Trade: \(numericRisk)%
-        - Max Risk Dollar Budget: \(targetRiskDollarsStr) USD (Maximum allowed loss at Stop Loss)
+        - Max Risk Budget: \(targetRiskDollarsStr) (Maximum allowed loss at Stop Loss)
         - Target Risk/Reward Ratio Benchmark: 1:\(String(format: "%.1f", targetRR)) (Configured in trader profile)
-        - MATHEMATICAL POSITION SIZING FORMULA:
-          Lots = (Risk Budget $) / (|Entry - SL| x Contract Size x Conversion Rate)
+        - The app computes volume. Do not estimate lots.
         """
         
         // 7. Empirical Behavioral Leaks Mined from Database
@@ -326,25 +323,8 @@ extension AIPromptBuilder {
 
             - Tin tức kinh tế: \(newsBlock)
             \(liveUpdateBlock)\(thesisContinuityBlock)
-            VAI TRÒ VÀ NGUYÊN TẮC CỦA NHÀ GIAO DỊCH CHUYÊN NGHIỆP:
-            Bạn là một Senior Institutional Portfolio Manager & Master Trader (Chuyên gia Phân tích & Quản lý Quỹ).
-            TRIẾT LÝ GIAO DỊCH VÀ NGUYÊN TẮC HÀNH ĐỘNG QUYẾT ĐOÁN:
-            1. ƯU TIÊN ĐƯA RA KẾ HOẠCH GIAO DỊCH CỤ THỂ (BUY HOẶC SELL):
-               - Thị trường dao động giữa các vùng đỉnh đáy then chốt (Swing High / Swing Low, PDH / PDL). Việc giá nằm giữa hai mốc là trạng thái bình thường; tuyệt đối không dùng đó làm lý do để đứng ngoài (FLAT).
-               - Nhà giao dịch chuyên nghiệp tìm kiếm điểm vào lệnh tối ưu tại các nhịp kiểm tra lại (retest) vùng cản cấu trúc bị phá vỡ, hoặc giao dịch theo đà bứt phá cấu trúc (Break of Structure).
-            2. ĐỊNH HƯỚNG THEO CẤU TRÚC THỊ TRƯỜNG & HÀNH ĐỘNG GIÁ:
-               - KỊCH BẢN BUY: Khi D1/H4 cấu trúc TĂNG (Đỉnh đáy nâng dần hoặc bứt phá Swing High) và H1/M15 có nến từ chối giảm (rút râu dưới, pinbar, nhấn chìm tăng): Chủ động lập kế hoạch BUY với Entry tại vùng hỗ trợ / retest cấu trúc, SL dưới đáy gần nhất, TP tại Swing High (\(h4SwingHighStr)) hoặc PDH (\(d1PDH)).
-               - KỊCH BẢN SELL: Khi D1/H4 cấu trúc GIẢM (Đỉnh đáy hạ dần hoặc bứt phá Swing Low) và H1/M15 có nến từ chối tăng (rút râu trên, pinbar, nhấn chìm giảm): Chủ động lập kế hoạch SELL với Entry tại vùng kháng cự / retest cấu trúc, SL trên đỉnh gần nhất, TP tại Swing Low (\(h4SwingLowStr)) hoặc PDL (\(d1PDL)).
-            3. NGUYÊN TẮC HỆ THỐNG 3 ĐƯỜNG ĐỘNG LƯỢNG RSI (RSI 14 / EMA 9 / WMA 45):
-               - TĂNG ÁP ĐẢO (BULLISH ALIGNMENT): Khi RSI > EMA 9 > WMA 45 -> Động lượng phe mua thống trị. Canh BUY thuận đà hoặc khi RSI bật tăng từ EMA 9 / WMA 45.
-               - GIẢM ÁP ĐẢO (BEARISH ALIGNMENT): Khi RSI < EMA 9 < WMA 45 -> Động lượng phe bán áp đảo. Canh SELL thuận đà hoặc khi RSI quay đầu giảm từ EMA 9 / WMA 45.
-               - SÓNG HỒI KỸ THUẬT (COUNTER-TREND):
-                 • Nếu RSI > EMA 9 nhưng DƯỚI WMA 45: Nhịp hồi tăng ngắn hạn trong xu hướng giảm lớn (WMA 45 là cản động lượng). Không mua đuổi, canh SELL tại cản kháng cự cấu trúc.
-                 • Nếu RSI < EMA 9 nhưng TRÊN WMA 45: Nhịp điều chỉnh giảm lành mạnh trong xu hướng tăng lớn (WMA 45 là hỗ trợ động lượng). Canh BUY khi RSI cắt ngược lên EMA 9.
-               - CO THẮT NÉN ĐỘNG LƯỢNG (SQUEEZE): Khi EMA 9 và WMA 45 hội tụ sát nhau (chênh lệch < 1.0 điểm) -> Động lượng nén chặt chuẩn bị bùng nổ sóng mới theo hướng phá vỡ cấu trúc.
-            4. QUY ĐỊNH VỀ KẾT LUẬN FLAT (ĐỨNG NGOÀI):
-               - CHỈ ĐƯỢC KẾT LUẬN FLAT trong trường hợp duy nhất: Thị trường hoàn toàn không có biên độ biến động (thị trường ngày lễ hoặc biên độ cả ngày nhỏ hơn 15% ADR) hoặc sắp công bố tin tức cực kỳ nguy hiểm trong vòng 15 phút.
-               - Trong mọi điều kiện thị trường có sóng bình thường: BẮT BUỘC ĐƯA RA HƯỚNG LỆNH CỤ THỂ (BUY hoặc SELL)!
+            Đối chiếu kịch bản tăng và giảm với nến đã đóng. Nêu mốc giá và khung thời gian làm bằng chứng, phản chứng mạnh nhất, điều kiện kích hoạt và vô hiệu hóa.
+            Chọn FLAT nếu thiếu dữ liệu, chưa xác nhận, xung đột chưa giải quyết hoặc không đạt R:R. Khi FLAT ghi N/A cho mọi mức lệnh, không đề xuất lot. Không biến đồng thuận thành xác suất thắng. Không dịch SL để ép đạt R:R.
 
             NHIỆM VỤ PHÂN TÍCH VÀ LẬP KẾ HOẠCH GIAO DỊCH (4 PHẦN):
 
@@ -363,12 +343,12 @@ extension AIPromptBuilder {
             - Xác định thời điểm và vùng kích hoạt lệnh tối ưu.
 
             ### 4. Kế hoạch giao dịch & Quản trị rủi ro
-            - Hướng lệnh: [BUY hoặc SELL] (Chỉ chọn FLAT nếu thị trường chết thanh khoản < 15% ADR)
+            - Hướng lệnh: [BUY / SELL / FLAT]
             - Điểm vào tối ưu (Entry): [Mức giá cụ thể]
             - Dừng lỗ (Stop Loss): [Mức giá cụ thể]
             - Chốt lời (Take Profit): TP 1 tại [Mức giá] | TP 2 tại [Mức giá nếu có]
-            - Khối lượng (Volume): [Khối lượng lot cụ thể, ví dụ: 0.50 lot]
-            - Tỷ lệ R:R: [1:\(String(format: "%.1f", targetRR))]
+            - Volume: N/A
+            - R:R = |TP1 - Entry| / |Entry - SL|, FLAT = N/A
             - Quản lý lệnh: [1-2 câu ngắn gọn về dời SL bảo vệ vị thế khi nến xác nhận]
 
             QUY TẮC BẮT BUỘC KHI TRÌNH BÀY PHẦN 4 (NGHIÊM NGẶT):
@@ -382,8 +362,8 @@ extension AIPromptBuilder {
             - Stop loss: [Mức giá SL cụ thể]
             - Take profit 1: [Mức giá TP 1]
             - Take profit 2: [Mức giá TP 2 nếu có, nếu không ghi None]
-            - R:R Ratio: 1:\(String(format: "%.1f", targetRR))
-            - Volume: [Khối lượng lot khuyến nghị tính theo số tiền rủi ro \(targetRiskDollarsStr), ví dụ 1.00 lot]
+            - R:R = |TP1 - Entry| / |Entry - SL|, FLAT = N/A
+            - Volume: N/A
             - Date time: [Thời gian hiện tại]
 
             ```json
@@ -393,8 +373,8 @@ extension AIPromptBuilder {
               "stopLoss": [mức giá sl dạng số hoặc null],
               "takeProfit1": [mức giá tp1 dạng số hoặc null],
               "takeProfit2": [mức giá tp2 dạng số hoặc null],
-              "riskRewardRatio": "1:\(String(format: "%.1f", targetRR))",
-              "volume": "[ví dụ 1.00 lot]"
+              "riskRewardRatio": null,
+              "volume": null
             }
             ```
 
@@ -443,21 +423,8 @@ extension AIPromptBuilder {
             - Catalyst News: \(newsBlock)
             \(liveUpdateBlock)\(thesisContinuityBlock)
             ROLE & INSTITUTIONAL MINDSET:
-            You are a SENIOR INSTITUTIONAL PORTFOLIO MANAGER & MASTER TRADER.
-            DECISIVE ACTION PHILOSOPHY:
-            1. MANDATORY DECISIVE BIAS (BUY OR SELL):
-               - Markets naturally oscillate between daily and weekly highs and lows. The fact that price is between Swing High and Swing Low is entirely normal; never use that to excuse standing aside (FLAT).
-               - Elite traders hunt for optimal entries on retests of broken structural levels or trend breakouts.
-            2. MARKET STRUCTURE & PRICE ACTION ALIGNMENT:
-               - BUY BIAS: When D1/H4 structure is BULLISH (Higher Highs / Higher Lows or breaking Swing High) and H1/M15 prints bullish rejection wicks, pinbars, or engulfing candles at support: Formulate an actionable BUY setup with Entry at retest/support, SL below structural swing low, and TP at Swing High (\(h4SwingHighStr)) or PDH (\(d1PDH)).
-               - SELL BIAS: When D1/H4 structure is BEARISH (Lower Highs / Lower Lows or breaking Swing Low) and H1/M15 prints bearish rejection wicks, pinbars, or engulfing candles at resistance: Formulate an actionable SELL setup with Entry at retest/resistance, SL above structural swing high, and TP at Swing Low (\(h4SwingLowStr)) or PDL (\(d1PDL)).
-            3. 3-LINE RSI MOMENTUM SYSTEM (WILDER RSI 14 / EMA 9 / WMA 45):
-               - STRONG BULLISH: RSI > EMA 9 > WMA 45 -> Buyers dominate. Buy in trend direction or when RSI bounces off EMA 9 / WMA 45.
-               - STRONG BEARISH: RSI < EMA 9 < WMA 45 -> Sellers dominate. Sell in trend direction or when RSI rolls over from EMA 9 / WMA 45.
-               - COUNTER-TREND REBOUND: RSI above EMA 9 but below WMA 45 -> Short-term counter-trend retracement in macro downtrend. Do not chase; sell near structural resistance.
-               - SQUEEZE: EMA 9 & WMA 45 converging (gap < 1.0 pt) -> Momentum compression preceding structural expansion.
-            4. STRICT RULES ON "FLAT":
-               - FLAT is ONLY permitted if the market is completely dead (< 15% of ADR) or major high-impact news is due within 15 minutes. In all normal conditions, an actionable BUY or SELL plan is MANDATORY.
+            Test both directions against closed bars. Cite prices and timeframes, the strongest counterevidence, trigger and invalidation.
+            Choose FLAT for missing confirmation, insufficient data, unresolved conflict or inadequate reward. For FLAT use N/A for all order fields. Never infer probabilities from agreement or move stops to force R:R.
 
             TASK: INSTITUTIONAL PRE-TRADE PLAN (4 SECTIONS):
 
@@ -472,12 +439,12 @@ extension AIPromptBuilder {
             - Read live candle pulse, price action rejection wicks at support/resistance, and 3-line RSI momentum state (RSI 14 / EMA 9 / WMA 45).
 
             ### 4. Trade Plan & Risk Management
-            - Verdict: [BUY or SELL] (Only FLAT if dead volatility < 15% ADR)
+            - Verdict: [BUY / SELL / FLAT]
             - Entry: [Precise price]
             - Stop Loss: [Precise SL price]
             - Take Profit: TP 1 at [Price] | TP 2 at [Price if any]
-            - Volume: [Lot size, e.g. 0.50 lot]
-            - R:R Ratio: [1:\(String(format: "%.1f", targetRR))]
+            - Volume: N/A
+            - R:R = |TP1 - Entry| / |Entry - SL|, FLAT = N/A
             - Trade Management: [1-2 concise sentences on trailing SL]
 
             STRICT FORMATTING RULE FOR SECTION 4:
@@ -490,8 +457,8 @@ extension AIPromptBuilder {
             - Stop loss: [Specific SL price]
             - Take profit 1: [Specific TP1 price]
             - Take profit 2: [Specific TP2 price if any, otherwise None]
-            - R:R Ratio: 1:\(String(format: "%.1f", targetRR))
-            - Volume: [Recommended lots based on \(targetRiskDollarsStr) risk]
+            - R:R = |TP1 - Entry| / |Entry - SL|, FLAT = N/A
+            - Volume: N/A
             - Date time: [Current date and time]
 
             ```json
@@ -501,8 +468,8 @@ extension AIPromptBuilder {
               "stopLoss": [numeric SL price or null],
               "takeProfit1": [numeric TP1 price or null],
               "takeProfit2": [numeric TP2 price or null],
-              "riskRewardRatio": "1:\(String(format: "%.1f", targetRR))",
-              "volume": "[e.g. 1.00 lot]"
+              "riskRewardRatio": null,
+              "volume": null
             }
             ```
 

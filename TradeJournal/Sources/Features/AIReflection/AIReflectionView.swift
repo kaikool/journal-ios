@@ -151,7 +151,7 @@ public struct AIReflectionView: View {
             return AIReflectionTemplates.all.filter { $0.category == .execution }
         case "Leaks":
             return AIReflectionTemplates.all.filter { $0.category == .psychology }
-        case "Prop Risk", "Sizing":
+        case "Sizing":
             return AIReflectionTemplates.all.filter { $0.category == .risk }
         default:
             return AIReflectionTemplates.all
@@ -170,7 +170,10 @@ public struct AIReflectionView: View {
             metrics: metrics,
             edgeScore: edgeScore,
             trades: accountTrades,
-            language: dataStore.aiSettings.language
+            language: dataStore.aiSettings.language,
+            currencyContext: dataStore.currencyConversion.context,
+            multipliers: dataStore.multipliers,
+            timeZone: TimeZone(identifier: dataStore.generalSettings.displayTimeZone) ?? .current
         )
         
         Task {

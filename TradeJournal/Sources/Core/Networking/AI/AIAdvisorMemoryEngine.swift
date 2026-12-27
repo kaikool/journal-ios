@@ -98,7 +98,7 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
     
     /// Saves or updates a memory record
     /// Saves or updates a memory record.
-    /// Strictly enforces that only 1 latest Decision & Commitment (.decision) is retained per unique symbol.
+    /// Legacy unscoped decisions keep their original deduplication policy.
     public func saveMemory(_ record: AIMemoryRecord) {
         lock.lock()
         defer {
@@ -108,13 +108,13 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
         
         clearDeletedLocked(record.id)
         var supersededIds: [String] = []
-        if record.category == .decision {
+        if record.category == .decision, record.toAdvisorCommitmentRecord()?.accountId == nil {
             let targetSym = record.symbol?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                 .replacingOccurrences(of: "/", with: "")
                 .replacingOccurrences(of: "_", with: "") ?? ""
             
             supersededIds = memories.filter { mem in
-                guard mem.category == .decision, mem.id != record.id else { return false }
+                guard mem.category == .decision, mem.toAdvisorCommitmentRecord()?.accountId == nil, mem.id != record.id else { return false }
                 let memSym = mem.symbol?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                     .replacingOccurrences(of: "/", with: "")
                     .replacingOccurrences(of: "_", with: "") ?? ""
@@ -366,7 +366,7 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
         // 3. Relevant Decisions or Active Context (up to 1)
         if selected.count < maxItems {
             let contextOrDecisions = eligible.filter { rec in
-                rec.category == .context || (rec.category == .decision && (cleanSym.map { clean in rec.symbol?.contains(clean) == true } ?? false))
+                rec.category == .context
             }.sorted { $0.createdAt > $1.createdAt }
             selected.append(contentsOf: contextOrDecisions.prefix(maxItems - selected.count))
         }
@@ -426,7 +426,7 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             .replacingOccurrences(of: "_", with: "")
         
         let supersededCommitmentIds = commitments.filter { c in
-            guard c.id != record.id else { return false }
+            guard record.accountId == nil, c.accountId == nil, c.id != record.id else { return false }
             let cSym = c.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                 .replacingOccurrences(of: "/", with: "")
                 .replacingOccurrences(of: "_", with: "")
@@ -453,7 +453,7 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
         }
     }
     
-    /// Ensures that only ONE latest Decision & Commitment (.decision) is retained per unique symbol.
+    /// Deduplicate legacy decisions only. Scoped plans form a forward evaluation history.
     public func pruneDuplicateDecisions() {
         lock.lock()
         pruneDuplicateDecisionsLocked()
@@ -468,7 +468,7 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
         
         let sorted = memories.sorted { $0.createdAt > $1.createdAt }
         for mem in sorted {
-            if mem.category == .decision {
+            if mem.category == .decision, mem.toAdvisorCommitmentRecord()?.accountId == nil {
                 let symKey = mem.symbol?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
                     .replacingOccurrences(of: "/", with: "")
                     .replacingOccurrences(of: "_", with: "") ?? "__GENERAL__"
@@ -500,7 +500,8 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
     public func getLatestCommitment(
         for symbol: String,
         beforeOrNear date: Date? = nil,
-        maxLookbackHours: Double = 24.0
+        maxLookbackHours: Double = 24.0,
+        accountId: String? = nil
     ) -> AdvisorCommitmentRecord? {
         lock.lock()
         defer { lock.unlock() }
@@ -516,11 +517,11 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
                 let recSym = record.symbol
                     .replacingOccurrences(of: "/", with: "")
                     .replacingOccurrences(of: "_", with: "")
-                guard recSym == targetSymbol || targetSymbol.hasPrefix(recSym) || recSym.hasPrefix(targetSymbol) else {
+                guard recSym == targetSymbol, record.accountId == accountId else {
                     return false
                 }
                 let diff = refDate.timeIntervalSince(record.timestamp)
-                return diff >= -1800.0 && diff <= maxLookbackSec
+                return diff >= 0 && diff <= maxLookbackSec
             }
             .sorted(by: { $0.timestamp > $1.timestamp })
             .first
@@ -607,11 +608,6 @@ public final class AIAdvisorMemoryEngine: @unchecked Sendable {
             }
         }
         return nil
-    }
-    
-    /// Convenience helper for Trade model
-    public func getCommitmentForTrade(_ trade: Trade) -> AdvisorCommitmentRecord? {
-        return getCommitmentForTrade(tradeKey: trade.key, executionIds: trade.executionIds)
     }
     
     // MARK: - 3. Lesson & Mistake Memory Management (100% Backward Compatible)

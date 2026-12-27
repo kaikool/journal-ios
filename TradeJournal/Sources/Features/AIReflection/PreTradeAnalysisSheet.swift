@@ -64,13 +64,19 @@ public struct PreTradeAnalysisSheet: View {
                         )
                     }
                     
+                    ForecastDashboard(model: viewModel, account: dataStore.selectedAccountId, vi: dataStore.aiSettings.language == "vi")
+                    if viewModel.directionScore.evaluated + viewModel.directionScore.flat + viewModel.directionScore.unchanged > 0 {
+                        Text(viewModel.directionScore.summary(vi: dataStore.aiSettings.language == "vi"))
+                            .font(AppTypography.caption)
+                            .foregroundColor(AppColors.secondaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     // 4. Loading, Error, AI Decision Document, or Action CTA Card
                     if viewModel.isAnalyzing || viewModel.isLoadingData {
                         PreTradeLoadingCard(isLoadingData: viewModel.isLoadingData)
                     } else if let error = viewModel.errorMessage {
                         PreTradeErrorCard(message: error, onRetry: {
                             Task {
-                                await viewModel.fetchAllTimeframeBars(for: viewModel.selectedSymbol, forceRefresh: true, dataStore: dataStore)
                                 await viewModel.runFullAnalysis(dataStore: dataStore)
                             }
                         })
@@ -91,7 +97,6 @@ public struct PreTradeAnalysisSheet: View {
                             onRegenerate: {
                                 viewModel.followUpMessages = []
                                 Task {
-                                    await viewModel.fetchAllTimeframeBars(for: viewModel.selectedSymbol, forceRefresh: true, dataStore: dataStore)
                                     await viewModel.runFullAnalysis(dataStore: dataStore)
                                 }
                             }
@@ -132,7 +137,7 @@ public struct PreTradeAnalysisSheet: View {
                         onResetThread: {
                             viewModel.followUpMessages = []
                             viewModel.followUpQuery = ""
-                            let cacheKey = "pretrade_\(viewModel.selectedSymbol)"
+                            let cacheKey = AICoachSessionStore.planKey(account: dataStore.selectedAccountId, symbol: viewModel.selectedSymbol)
                             AICoachSessionStore.shared.save(key: cacheKey, result: viewModel.analysisResult, followUps: [])
                         },
                         onSubmit: {
@@ -190,6 +195,9 @@ public struct PreTradeAnalysisSheet: View {
             }
         }
         .task {
+            viewModel.onSymbolSelected(viewModel.selectedSymbol, dataStore: dataStore)
+        }
+        .onChange(of: dataStore.selectedAccountId) { _, _ in
             viewModel.onSymbolSelected(viewModel.selectedSymbol, dataStore: dataStore)
         }
         .onDisappear {

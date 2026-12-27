@@ -6,7 +6,7 @@ public enum AIReflectionCategory: String, CaseIterable, Identifiable, Sendable {
     case cadence = "Session Recap"
     case execution = "Trade Audit"
     case psychology = "Leaks & Discipline"
-    case risk = "Risk & Prop Guard"
+    case risk = "Sizing"
     
     public var id: String { rawValue }
     
@@ -113,17 +113,6 @@ public struct AIReflectionTemplates {
             tag: "#ai-leaks-audit",
             notePrefix: "[AI Leak Audit]"
         ),
-        // 4. Prop Firm & Risk Guard
-        AIReflectionTemplate(
-            id: "prop_drawdown_guard",
-            title: "Risk & Prop Guard",
-            subtitle: "Drawdown defense, position sizing limits, and capital preservation",
-            icon: "shield.checkered",
-            category: .risk,
-            action: .critique,
-            tag: "#ai-prop-guard",
-            notePrefix: "[AI Prop Guard]"
-        ),
         // 5. Risk / Reward Optimization
         AIReflectionTemplate(
             id: "risk_reward_audit",
@@ -217,7 +206,10 @@ public struct AIReflectionTemplates {
         metrics: TradeMetrics?,
         edgeScore: Double?,
         trades: [Trade],
-        language: String
+        language: String,
+        currencyContext: CurrencyContext = .default,
+        multipliers: [String: Decimal] = [:],
+        timeZone: TimeZone = .current
     ) -> String {
         let isVi = language == "vi"
         let langInstruction = isVi
@@ -230,7 +222,8 @@ public struct AIReflectionTemplates {
         case "daily_recap":
             let f = DateFormatter()
             f.dateFormat = "yyyy-MM-dd"
-            let todayStr = JournalIds.todayDateString()
+            f.timeZone = timeZone
+            let todayStr = f.string(from: Date())
             
             // Check if there are trades closed today; if not, automatically analyze the most recent session with trades
             var sessionTrades = sorted.filter { t in
@@ -336,6 +329,11 @@ public struct AIReflectionTemplates {
             """
             
         case "leak_detector":
+            let chronological = sorted.reversed()
+            let afterLoss = zip(chronological, chronological.dropFirst()).filter { prior, next in
+                guard prior.netPnl < 0, let closed = prior.closedAt, prior.accountId == next.accountId else { return false }
+                return (0...600).contains(next.openedAt.timeIntervalSince(closed))
+            }
             let allMistakes = sorted.flatMap { $0.mistakes }
             let mistakeCounts = Dictionary(grouping: allMistakes, by: { $0 }).mapValues { $0.count }
             let sortedMistakes = mistakeCounts.sorted { $0.value > $1.value }
@@ -347,6 +345,7 @@ public struct AIReflectionTemplates {
             
             return """
             RECORDED MISTAKE FREQUENCY:
+            Among \(sorted.count) closed trades, \(afterLoss.count) opened within ten minutes after the preceding loss in close order, of which \(afterLoss.filter { $0.1.netPnl < 0 }.count) lost. Descriptive only. Do not diagnose emotions or causality.
             - Top logged mistake tags: \(mistakeSummary)
             
             BIGGEST DRAWDOWN TRADES (LARGEST LOSSES):
@@ -359,38 +358,20 @@ public struct AIReflectionTemplates {
             \(langInstruction)
             """
             
-        case "prop_drawdown_guard":
-            let dd = metrics?.maxDrawdownPct.map { String(format: "%.2f%%", $0) } ?? "0.00%"
-            let pnl = metrics?.netPnl ?? Decimal.zero
-            let totalLosses = sorted.filter { $0.netPnl < 0 }.count
-            let lossStreak = metrics?.maxLossStreak ?? 0
-            let recentLosses = sorted.filter { $0.netPnl < 0 }.prefix(4).map { "\($0.symbol) \($0.side) \(format2Dec($0.quantity))L: \(formatPnl($0.netPnl))" }.joined(separator: ", ")
-            
-            return """
-            ACCOUNT RISK & CAPITAL METRICS:
-            - Max Cumulative Drawdown: \(dd)
-            - Net Cumulative P&L: \(formatPnl(pnl))
-            - Max Losing Streak: \(lossStreak) consecutive trades
-            - Total Losing Trades: \(totalLosses)
-            - Recent Loss Sample: \(recentLosses.isEmpty ? "None" : recentLosses)
-            
-            TASK: PROP FIRM DRAWDOWN DEFENSE (THE5ERS / FTMO PROTOCOL)
-            1. Drawdown Safety Buffer: Evaluate current risk distance to the 5% daily limit and 10% maximum drawdown ceiling.
-            2. Lot Sizing Cap: Prescribe the exact recommended risk percentage per trade (e.g. 0.25% - 0.50%) to withstand a 4-loss streak.
-            3. Emergency Step-Down: Define an automatic pause rule if the account incurs 2 consecutive losses in one session.
-            \(langInstruction)
-            """
-            
         case "risk_reward_audit":
             let wins = sorted.filter { $0.netPnl > 0 }
             let losses = sorted.filter { $0.netPnl < 0 }
             let avgWin = wins.isEmpty ? Decimal.zero : wins.reduce(Decimal.zero) { $0 + $1.netPnl } / Decimal(wins.count)
             let avgLoss = losses.isEmpty ? Decimal.zero : abs(losses.reduce(Decimal.zero) { $0 + $1.netPnl } / Decimal(losses.count))
-            let wr = (metrics?.winRate ?? 0.0) * 100
+            guard !sorted.isEmpty else { return "No closed trades. Do not estimate expectancy. " + langInstruction }
+            let wr = Double(wins.count) / Double(sorted.count) * 100
+            let mean = sorted.reduce(Decimal.zero) { $0 + $1.netPnl } / Decimal(sorted.count)
             let recentBreakdown = buildRecentTradesSnippet(trades: sorted, limit: 6)
             
             return """
             PAYOFF ASYMMETRY METRICS:
+            - Closed trades: \(sorted.count), including \(sorted.count - wins.count - losses.count) break-even.
+            - Observed mean net P&L per trade: \(format2Dec(mean)). Report sample size and uncertainty. Do not predict future returns.
             - Win Rate: \(String(format: "%.2f%%", wr))
             - Average Winning Trade: +$\(format2Dec(avgWin))
             - Average Losing Trade: -$\(format2Dec(avgLoss))
@@ -402,36 +383,32 @@ public struct AIReflectionTemplates {
             TASK: RISK/REWARD & EXPECTANCY AUDIT
             1. Payoff Ratio Assessment: Determine if average winners sufficiently outweigh average losers.
             2. Outlier Drag: Check if rare large losses are canceling out multiple disciplined winning trades.
-            3. Target R:R Guideline: Prescribe the minimum target realized R:R for consistent capital compounding.
+            3. Distinguish realized payoff from planned R:R. State N/A if a group is empty.
             \(langInstruction)
             """
             
         case "lot_size_consistency":
-            let recentLots = sorted.prefix(8).map { "\($0.symbol): \(format2Dec($0.quantity)) lots (P&L: \(formatPnl($0.netPnl)))" }.joined(separator: ", ")
-            
+            let sample = sorted.prefix(20)
+            let risks = sample.compactMap { t -> String? in
+                guard let sl = t.stopLoss, sl > 0, t.quantity > 0,
+                      t.direction == .long ? sl < t.avgEntry : sl > t.avgEntry,
+                      let risk = AssetContractEngine.calculateGrossPnl(
+                        symbol: t.symbol, direction: t.direction, quantity: t.quantity,
+                        entryPrice: t.avgEntry, exitPrice: sl,
+                        customMultiplier: AssetContractEngine.customMultiplier(for: t.symbol, multipliers: multipliers),
+                        context: currencyContext
+                      ) else { return nil }
+                return "\(t.symbol): \(format2Dec(abs(risk)))"
+            }
             return """
-            POSITION SIZING SAMPLE (LAST 8 TRADES):
-            \(recentLots)
-            
-            TASK: POSITION SIZING & RISK CONSISTENCY AUDIT
-            1. Lot Uniformity Check: Identify whether position size fluctuates arbitrarily between setups.
-            2. Fatal Pitfall Warning: Warn against the classic trap of trading small on winners and sizing up on losers.
-            3. Standard Formula: Outline a strict SL-distance based sizing formula to ensure uniform account risk.
+            POSITION SIZING SAMPLE: \(risks.count)/\(sample.count) usable closed trades.
+            Estimated downside at recorded stops in \(currencyContext.reportingCurrency), current rates, excluding costs:
+            \(risks.joined(separator: ", "))
+            Stops may have moved. Do not infer original risk, risk percentage or intent from lot counts.
+            Report insufficient evidence if fewer than two observations.
             \(langInstruction)
             """
             
-        case "pre_trade_market_bias":
-            let topTradedSymbols = Array(Set(sorted.prefix(10).map { $0.symbol })).joined(separator: ", ")
-            return """
-            MULTI-TIMEFRAME PRE-TRADE MARKET STRUCTURE INQUIRY:
-            - Primary symbols in recent trade history: \(topTradedSymbols.isEmpty ? "EURUSD, XAUUSD, GBPUSD" : topTradedSymbols)
-            
-            TASK: PRE-TRADE FORWARD-LOOKING MARKET STRUCTURE AUDIT (D1 - H4 - M15)
-            1. Higher Timeframe Context: Evaluate key horizontal support/resistance levels.
-            2. Supply / Demand Imbalance: Identify key reaction zones and rejection wicks.
-            3. Execution Guidance: Prescribe whether trader should BUY, SELL, or FLAT with entry invalidation criteria.
-            \(langInstruction)
-            """
             
         default:
             return template.title
@@ -463,8 +440,6 @@ public struct AIReflectionTemplates {
             return "\(prefix) Latest Trade (\(dateStr))"
         case "leak_detector":
             return "\(prefix) Capital Leak Audit (\(dateStr))"
-        case "prop_drawdown_guard":
-            return "\(prefix) Prop Guard (\(dateStr))"
         default:
             return "\(prefix) \(template.title) (\(dateStr))"
         }

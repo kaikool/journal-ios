@@ -27,6 +27,7 @@ extension AIAdvisorMemoryEngine {
         accountCurrency: String? = nil,
         customMultiplier: Decimal? = nil
     ) -> AdvisorCommitmentRecord {
+        var structuredBias: String?
         var bias = "FLAT"
         var entry: String? = nil
         var sl: String? = nil
@@ -46,7 +47,7 @@ extension AIAdvisorMemoryEngine {
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 if let d = obj["direction"] as? String {
                     let u = d.uppercased()
-                    bias = u.contains("BUY") ? "BUY" : (u.contains("SELL") ? "SELL" : "FLAT")
+                    structuredBias = ["BUY", "SELL"].contains(u) ? u : "FLAT"
                 }
                 if let e = obj["entry"] { entry = "\(e)" }
                 if let s = obj["stopLoss"] { sl = "\(s)" }
@@ -153,6 +154,28 @@ extension AIAdvisorMemoryEngine {
             }
         }
         
+        if let structuredBias { bias = structuredBias }
+        if accountCurrency != nil {
+            // Only expose a setup with a coherent direction and valid price geometry.
+            if let signal = ForecastLab.Signal.parse(analysisText), signal.direction != "FLAT",
+               let e = signal.entry, let s = signal.stopLoss, let t = signal.takeProfit1 {
+                bias = signal.direction
+                entry = e.description
+                sl = s.description
+                tp1 = t.description
+                if let second = tp2 {
+                    let price = Decimal(string: second) ?? 0
+                    if price <= 0 || (bias == "BUY" ? price <= t : price >= t) { tp2 = nil }
+                }
+            } else {
+                bias = "FLAT"
+                entry = nil
+                sl = nil
+                tp1 = nil
+                tp2 = nil
+                rrRatio = nil
+            }
+        }
         // 3. Mathematical Verification of Volume and R:R via AssetContractEngine
         // Never retain a model-suggested size when account sizing cannot be verified.
         if accountCurrency != nil { volume = nil }
@@ -220,5 +243,17 @@ extension AIAdvisorMemoryEngine {
             triggerCondition: trigger,
             thesisSummary: summary.isEmpty ? analysisText.prefix(200).description : summary
         )
+    }
+}
+
+extension AIAdvisorMemoryEngine {
+    /// Convenience helper for Trade model
+    public func getCommitmentForTrade(_ trade: Trade) -> AdvisorCommitmentRecord? {
+        if let plan = getCommitmentForTrade(tradeKey: trade.key, executionIds: trade.executionIds),
+           plan.timestamp <= trade.openedAt,
+           plan.accountId == trade.accountId || (plan.accountId == nil && plan.linkedTradeKey == trade.key) {
+            return plan
+        }
+        return nil
     }
 }

@@ -85,7 +85,7 @@ extension AIPromptBuilder {
         let openedAtStr = df.string(from: trade.openedAt)
         let closedAtStr = trade.closedAt.map { df.string(from: $0) } ?? (isVi ? "Đang mở" : "Open")
 
-        let preTrade = linkedPreTradePlan ?? AIAdvisorMemoryEngine.shared.getCommitmentForTrade(trade) ?? AIAdvisorMemoryEngine.shared.getLatestCommitment(for: trade.symbol, beforeOrNear: trade.openedAt)
+        let preTrade = linkedPreTradePlan ?? AIAdvisorMemoryEngine.shared.getCommitmentForTrade(trade) ?? AIAdvisorMemoryEngine.shared.getLatestCommitment(for: trade.symbol, beforeOrNear: trade.openedAt, maxLookbackHours: 0.25, accountId: trade.accountId)
         var preTradeBlock = ""
         if let pt = preTrade {
             let ptTimeStr = df.string(from: pt.timestamp)

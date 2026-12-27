@@ -4,6 +4,7 @@ import Combine
 // MARK: - Reset, Demo Data & CSV Export
 extension TradeDataStore {
     public func resetAllData() {
+        ForecastLedger.shared.clear()
         for att in attachments {
             let fileUrl = attachmentsBaseUrl.appendingPathComponent(att.storagePath)
             try? FileManager.default.removeItem(at: fileUrl)

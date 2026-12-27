@@ -43,10 +43,10 @@ public enum AIAccountContextProvider {
         
         // 2. Today's Intraday Trades & Temporal Breakdown
         let todayTrades = accountTrades.filter { trade in
-            dateFormatter.string(from: trade.openedAt) == todayStr
+            dateFormatter.string(from: trade.closedAt ?? trade.openedAt) == todayStr
         }
         
-        let closedToday = todayTrades.filter { $0.status != .open || $0.closedAt != nil }
+        let closedToday = todayTrades.filter { $0.closedAt != nil }
         let openToday = todayTrades.filter { $0.status == .open && $0.closedAt == nil }
         
         let netPnlToday = closedToday.reduce(Decimal.zero) { $0 + $1.netPnl }
@@ -64,20 +64,20 @@ public enum AIAccountContextProvider {
         let yesterdayDate = calendar.date(byAdding: .day, value: -1, to: now) ?? now
         let yesterdayStr = dateFormatter.string(from: yesterdayDate)
         let yesterdayTrades = accountTrades.filter { trade in
-            dateFormatter.string(from: trade.openedAt) == yesterdayStr
+            dateFormatter.string(from: trade.closedAt ?? trade.openedAt) == yesterdayStr
         }
-        let closedYesterday = yesterdayTrades.filter { $0.status != .open || $0.closedAt != nil }
+        let closedYesterday = yesterdayTrades.filter { $0.closedAt != nil }
         let netPnlYesterday = closedYesterday.reduce(Decimal.zero) { $0 + $1.netPnl }
         let winsYesterday = closedYesterday.filter { $0.netPnl > 0 }.count
         let lossesYesterday = closedYesterday.filter { $0.netPnl < 0 }.count
         
         // Week-to-Date & Month-to-Date
         let startOfWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
-        let wtdTrades = accountTrades.filter { $0.openedAt >= startOfWeek && ($0.status != .open || $0.closedAt != nil) }
+        let wtdTrades = accountTrades.filter { ($0.closedAt ?? .distantPast) >= startOfWeek }
         let netPnlWtd = wtdTrades.reduce(Decimal.zero) { $0 + $1.netPnl }
         
         let startOfMonth = calendar.dateInterval(of: .month, for: now)?.start ?? now
-        let mtdTrades = accountTrades.filter { $0.openedAt >= startOfMonth && ($0.status != .open || $0.closedAt != nil) }
+        let mtdTrades = accountTrades.filter { ($0.closedAt ?? .distantPast) >= startOfMonth }
         let netPnlMtd = mtdTrades.reduce(Decimal.zero) { $0 + $1.netPnl }
         
         let tsFormatter = DateFormatter()

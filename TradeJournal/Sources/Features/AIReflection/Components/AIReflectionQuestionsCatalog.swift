@@ -5,7 +5,7 @@ public struct AIReflectionCategoryChips: View {
     @Binding public var selectedCategory: String
     public let categories: [String]
     
-    public init(selectedCategory: Binding<String>, categories: [String] = ["All", "Session", "Trade Audit", "Leaks", "Prop Risk", "Sizing"]) {
+    public init(selectedCategory: Binding<String>, categories: [String] = ["All", "Session", "Trade Audit", "Leaks", "Sizing"]) {
         self._selectedCategory = selectedCategory
         self.categories = categories
     }

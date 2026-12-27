@@ -25,6 +25,10 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
     @Published public var h4Bars: [MarketBar] = []
     @Published public var h1Bars: [MarketBar] = []
     @Published public var m15Bars: [MarketBar] = []
+    @Published var statistics: [ForecastLab.Stats] = []
+    @Published var analogues = ForecastLab.Analogues()
+    @Published var costBps: Int = UserDefaults.standard.integer(forKey: "forecast.costBps")
+    @Published var directionScore = MarketEvidence.Score()
     @Published public var activeProvider: String = ""
     
     @Published public var analysisResult: String = ""
@@ -85,7 +89,16 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
         isSubmittingFollowUp = false
         isAnalyzing = false
         selectedSymbol = sym
-        let cacheKey = "pretrade_\(sym)"
+        d1Bars = []
+        h4Bars = []
+        h1Bars = []
+        m15Bars = []
+        activeProvider = ""
+        directionScore = MarketEvidence.Score()
+        statistics = []
+        analogues = ForecastLab.Analogues()
+        followUpQuery = ""
+        let cacheKey = AICoachSessionStore.planKey(account: dataStore.selectedAccountId, symbol: sym)
         if let cached = AICoachSessionStore.shared.get(key: cacheKey) {
             self.analysisResult = cached.result
             self.followUpMessages = cached.followUps
@@ -96,7 +109,7 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
             self.currentCommitment = nil
         }
         symbolFetchTask = Task { [weak self] in
-            await self?.fetchAllTimeframeBars(for: sym, forceRefresh: true, dataStore: dataStore)
+            _ = await self?.fetchAllTimeframeBars(for: sym, forceRefresh: true, dataStore: dataStore)
         }
     }
     
@@ -135,29 +148,37 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
         self.followUpQuery = ""
         self.isSubmittingFollowUp = true
         
+        let account = dataStore.selectedAccountId
         let currentSymbol = self.selectedSymbol
         let generation = selectedSymbolGeneration
         
         followUpTask?.cancel()
         followUpTask = Task { [weak self] in
             guard let self else { return }
-            var activeBars = self.h1Bars
+            var activeBars: [MarketBar] = []
             if let freshH1 = try? await AppServices.current.marketData.fetchBarsForSymbol(
                 symbol: currentSymbol,
                 config: dataStore.marketConnections,
                 resolution: "1h",
                 count: 48,
                 forceRefresh: true
-            ), !freshH1.bars.isEmpty {
+            ), let latest = freshH1.bars.last, (0...7200).contains(Date().timeIntervalSince(latest.date)) {
                 guard !Task.isCancelled,
                       generation == self.selectedSymbolGeneration,
-                      currentSymbol == self.selectedSymbol else { return }
+                      account == dataStore.selectedAccountId, currentSymbol == self.selectedSymbol else { return }
                 activeBars = freshH1.bars
                 self.h1Bars = freshH1.bars
+            } else {
+                guard generation == self.selectedSymbolGeneration else { return }
+                self.isSubmittingFollowUp = false
+                self.errorMessage = "H1 data unavailable or stale. Refresh before asking again."
+                self.followUpQuery = q
+                _ = self.followUpMessages.popLast()
+                return
             }
             guard !Task.isCancelled,
                   generation == self.selectedSymbolGeneration,
-                  currentSymbol == self.selectedSymbol else { return }
+                  account == dataStore.selectedAccountId, currentSymbol == self.selectedSymbol else { return }
             
             let isVi = (dataStore.aiSettings.language.isEmpty || dataStore.aiSettings.language == "vi")
             let sessionSummary = AIAccountContextProvider.captureContext(dataStore: dataStore)
@@ -210,16 +231,16 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
                 )
                 guard !Task.isCancelled,
                       generation == self.selectedSymbolGeneration,
-                      currentSymbol == self.selectedSymbol else { return }
+                      account == dataStore.selectedAccountId, currentSymbol == self.selectedSymbol else { return }
                 self.followUpMessages.append(AICoachMessage(role: "assistant", content: response))
                 self.isSubmittingFollowUp = false
                 self.followUpTask = nil
                 self.isSavedToNotebook = false
-                let cacheKey = "pretrade_\(currentSymbol)"
+                let cacheKey = AICoachSessionStore.planKey(account: dataStore.selectedAccountId, symbol: currentSymbol)
                 AICoachSessionStore.shared.save(key: cacheKey, result: self.analysisResult, followUps: self.followUpMessages)
             } catch {
                 if Task.isCancelled { return }
-                guard generation == self.selectedSymbolGeneration, currentSymbol == self.selectedSymbol else { return }
+                guard generation == self.selectedSymbolGeneration, account == dataStore.selectedAccountId, currentSymbol == self.selectedSymbol else { return }
                 self.followUpMessages.append(AICoachMessage(role: "assistant", content: "Error: \(error.localizedDescription)"))
                 self.isSubmittingFollowUp = false
                 self.followUpTask = nil
@@ -227,7 +248,8 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
         }
     }
     
-    public func fetchAllTimeframeBars(for sym: String, forceRefresh: Bool = false, dataStore: TradeDataStore) async {
+    @discardableResult
+    public func fetchAllTimeframeBars(for sym: String, forceRefresh: Bool = false, dataStore: TradeDataStore) async -> Bool {
         let generation = selectedSymbolGeneration
         do {
             self.isLoadingData = true
@@ -239,50 +261,76 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
             async let d1Task = AppServices.current.marketData.fetchBarsForSymbol(symbol: sym, config: config, resolution: "1d", count: 100, forceRefresh: forceRefresh)
             async let h4Task = AppServices.current.marketData.fetchBarsForSymbol(symbol: sym, config: config, resolution: "4h", count: 150, forceRefresh: forceRefresh)
             async let h1Task = AppServices.current.marketData.fetchBarsForSymbol(symbol: sym, config: config, resolution: "1h", count: 150, forceRefresh: forceRefresh)
-            async let m15Task = AppServices.current.marketData.fetchBarsForSymbol(symbol: sym, config: config, resolution: "15m", count: 150, forceRefresh: forceRefresh)
+            async let m15Task = AppServices.current.marketData.fetchBarsForSymbol(symbol: sym, config: config, resolution: "15m", count: 1000, forceRefresh: forceRefresh)
             
             let (d1Res, h4Res, h1Res, m15Res) = try await (d1Task, h4Task, h1Task, m15Task)
             guard !Task.isCancelled,
                   generation == selectedSymbolGeneration,
-                  sym == selectedSymbol else { return }
+                  sym == selectedSymbol else { return false }
             
             self.d1Bars = d1Res.bars
             self.h4Bars = h4Res.bars
             self.h1Bars = h1Res.bars
             self.m15Bars = m15Res.bars
             self.activeProvider = m15Res.provider
+            refreshStatistics(account: dataStore.selectedAccountId)
+            directionScore = MarketEvidence.score(
+                plans: AIAdvisorMemoryEngine.shared.activeCommitments, account: dataStore.selectedAccountId,
+                symbol: sym, bars: MarketEvidence.usable(m15Res.bars, interval: 900) ? m15Res.bars : []
+            )
             self.isLoadingData = false
+            return true
         } catch {
             guard !Task.isCancelled,
                   generation == selectedSymbolGeneration,
-                  sym == selectedSymbol else { return }
+                  sym == selectedSymbol else { return false }
             self.errorMessage = error.localizedDescription
             self.isLoadingData = false
-            self.isAnalyzing = false
+            return false
         }
     }
     
+    func refreshStatistics(account: String) {
+        UserDefaults.standard.set(costBps, forKey: "forecast.costBps")
+        let scope = ForecastLab.Scope(account: account, symbol: selectedSymbol, provider: activeProvider)
+        let valid = MarketEvidence.usable(m15Bars, interval: 900)
+        let bars = valid ? m15Bars : []
+        analogues = ForecastLab.history(bars, now: Date())
+        statistics = ForecastLedger.shared.update(scope: scope, bars: bars, cost: Decimal(costBps))
+    }
+
     public func runFullAnalysis(dataStore: TradeDataStore) async {
         let generation = selectedSymbolGeneration
+        guard !isAnalyzing, !isSubmittingFollowUp else { return }
         let symbol = selectedSymbol
         self.isAnalyzing = true
         self.errorMessage = nil
         
-        await fetchAllTimeframeBars(for: symbol, forceRefresh: true, dataStore: dataStore)
+        symbolFetchTask?.cancel()
+        let account = dataStore.selectedAccountId
+        defer { if generation == selectedSymbolGeneration { isAnalyzing = false } }
+        guard await fetchAllTimeframeBars(for: symbol, forceRefresh: true, dataStore: dataStore),
+              account == dataStore.selectedAccountId else { return }
         guard !Task.isCancelled,
               generation == selectedSymbolGeneration,
               symbol == selectedSymbol else { return }
         
-        guard !d1Bars.isEmpty || !h4Bars.isEmpty || !h1Bars.isEmpty || !m15Bars.isEmpty else {
+        guard MarketEvidence.usable(d1Bars, interval: 86400),
+              MarketEvidence.usable(h4Bars, interval: 14400),
+              MarketEvidence.usable(h1Bars, interval: 3600),
+              MarketEvidence.usable(m15Bars, interval: 900) else {
             self.errorMessage = dataStore.aiSettings.language == "vi"
-                ? "Không thể tải dữ liệu nến cho \(symbol). Vui lòng thử lại sau giây lát."
-                : "Unable to stream candle data for \(symbol). Please retry in a moment."
+                ? "Dữ liệu nến thiếu hoặc đã cũ cho \(symbol). Vui lòng thử lại sau giây lát."
+                : "Missing or stale candle data for \(symbol). Please retry in a moment."
             self.isAnalyzing = false
             return
         }
         
         do {
-            let response = try await AIReflectionService.shared.requestPreTradeMarketAnalysis(
+            let scope = ForecastLab.Scope(account: account, symbol: symbol, provider: activeProvider)
+            let cost = Decimal(costBps)
+            let weights = Dictionary(uniqueKeysWithValues: statistics.map { ($0.model, $0.weight) })
+            let report = try await AIReflectionService.shared.forecastReport(
                 symbol: symbol,
                 d1Bars: d1Bars,
                 h4Bars: h4Bars,
@@ -291,15 +339,18 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
                 language: dataStore.aiSettings.language,
                 chartImageBase64: nil,
                 chartImagesBase64: nil,
-                conversationHistory: followUpMessages,
-                previousAnalysis: nil
+                weights: weights
             )
             guard !Task.isCancelled,
                   generation == selectedSymbolGeneration,
-                  symbol == selectedSymbol else { return }
+                  symbol == selectedSymbol, account == dataStore.selectedAccountId else { return }
+            let response = report.text
+            ForecastLedger.shared.record(report.responses + [("Final", response)], scope: scope, cost: cost)
+            refreshStatistics(account: account)
+            self.followUpMessages = []
             self.analysisResult = response
             self.isAnalyzing = false
-            let cacheKey = "pretrade_\(symbol)"
+            let cacheKey = AICoachSessionStore.planKey(account: dataStore.selectedAccountId, symbol: symbol)
             AICoachSessionStore.shared.save(key: cacheKey, result: response, followUps: self.followUpMessages)
 
             let session = AIAccountContextProvider.captureContext(dataStore: dataStore)
@@ -307,7 +358,7 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
             let riskPct = dataStore.aiSettings.traderProfile.numericRiskPercent
             let targetRR = dataStore.aiSettings.traderProfile.targetRiskRewardRatio
 
-            let commitment = AIAdvisorMemoryEngine.shared.extractCommitment(
+            var commitment = AIAdvisorMemoryEngine.shared.extractCommitment(
                 from: response,
                 symbol: symbol,
                 fallbackBalance: balStr,
@@ -318,6 +369,7 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
                 accountCurrency: session.accountCurrency,
                 customMultiplier: AssetContractEngine.customMultiplier(for: symbol, multipliers: dataStore.multipliers)
             )
+            commitment.accountId = account
             self.currentCommitment = commitment
             AIAdvisorMemoryEngine.shared.saveCommitment(commitment)
         } catch {

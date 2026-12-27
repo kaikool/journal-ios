@@ -211,13 +211,8 @@ extension AIPromptBuilder {
             - Nếu tín hiệu H1/M15 đã có nến xác nhận hoặc chạm vùng EMA và RSI ủng hộ: Cho phép vào lệnh Market.
             - Nếu giá đang lưng chừng hoặc cần điểm vào đẹp hơn: Thiết lập lệnh CHỜ (Limit Order) tại vùng kiểm tra EMA 21/50 thay vì đứng ngoài!
 
-            4. PHÂN XỬ KẾ HOẠCH GIAO DỊCH & QUẢN TRỊ RỦI RO (QUYẾT ĐOÁN):
-            - Điểm Dừng Lỗ (Stop Loss): BẮT BUỘC CHỌN MỐC SL AN TOÀN VÀ KỶ LUẬT NHẤT.
-            - BẮT BUỘC ĐƯA RA HƯỚNG LỆNH CỤ THỂ (BUY hoặc SELL) bám sát xu hướng chủ đạo của EMA:
-              + Tuyệt đối KHÔNG được kết luận FLAT chỉ vì giá đang nằm giữa Swing High và Swing Low.
-              + Nếu có bất đồng ý kiến về rủi ro: VẪN ĐƯA RA LỆNH BUY hoặc SELL nhưng khuyến nghị vào lệnh bằng lệnh chờ Limit tại vùng EMA và giảm 50% khối lượng (Volume).
-              + Chỉ kết luận FLAT khi thị trường hoàn toàn bất động / biên độ sideway cực hẹp không có sóng giao dịch.
-            - Tỷ lệ R:R: Tối ưu điểm Entry và SL để hướng tới mục tiêu R:R tối thiểu 1:\(targetRRStr) theo hồ sơ trader.
+            Đối chiếu kịch bản tăng và giảm với nến đã đóng. Nêu mốc giá và khung thời gian làm bằng chứng, phản chứng mạnh nhất, điều kiện kích hoạt và vô hiệu hóa.
+            Chọn FLAT nếu thiếu dữ liệu, chưa xác nhận, xung đột chưa giải quyết hoặc không đạt R:R. Khi FLAT ghi N/A cho mọi mức lệnh, không đề xuất lot. Không biến đồng thuận thành xác suất thắng. Không dịch SL để ép đạt R:R.
 
             --------------------------------------------------
             ĐỊNH DẠNG ĐẦU RA BẮT BUỘC (ĐÚNG CHUẨN 4 PHẦN CHUYÊN NGHIỆP):
@@ -233,12 +228,12 @@ extension AIPromptBuilder {
             (Đánh giá hành động giá nến H1/M15, phản ứng tại EMA, và hệ thống 3 đường RSI 14 / EMA 9 / WMA 45).
 
             ### 4. Kế hoạch giao dịch & Quản trị rủi ro
-            - Hướng lệnh: [BUY hoặc SELL] (Chỉ chọn FLAT nếu thị trường chết thanh khoản)
+            - Hướng lệnh: [BUY / SELL / FLAT]
             - Điểm vào tối ưu (Entry): [Mức giá cụ thể]
             - Dừng lỗ (Stop Loss): [Mức giá cụ thể]
             - Chốt lời (Take Profit): TP 1 tại [Mức giá] | TP 2 tại [Mức giá nếu có]
-            - Khối lượng (Volume): [Khối lượng lot cụ thể, ví dụ: 0.50 lot]
-            - Tỷ lệ R:R: [1:\(targetRRStr)]
+            - Volume: N/A
+            - R:R = |TP1 - Entry| / |Entry - SL|, FLAT = N/A
             - Quản lý lệnh: [1-2 câu ngắn gọn về dời SL bảo vệ vị thế khi nến xác nhận]
 
             QUY TẮC BẮT BUỘC CHO PHẦN 4:
@@ -252,8 +247,8 @@ extension AIPromptBuilder {
             - Stop loss: [Mức giá hoặc null]
             - Take profit 1: [Mức giá hoặc null]
             - Take profit 2: [Mức giá hoặc None]
-            - R:R Ratio: 1:\(targetRRStr)
-            - Volume: [Khối lượng lot khuyến nghị tính theo số tiền rủi ro \(riskDollars), ví dụ 0.50 lot]
+            - R:R = |TP1 - Entry| / |Entry - SL|, FLAT = N/A
+            - Volume: N/A
             - Date time: [Thời gian hiện tại]
 
             ```json
@@ -263,8 +258,8 @@ extension AIPromptBuilder {
               "stopLoss": [mức giá dạng số hoặc null],
               "takeProfit1": [mức giá dạng số hoặc null],
               "takeProfit2": [mức giá dạng số hoặc null],
-              "riskRewardRatio": "1:\(targetRRStr)",
-              "volume": "[ví dụ 0.50 lot]"
+              "riskRewardRatio": null,
+              "volume": null
             }
             ```
 
@@ -302,13 +297,8 @@ extension AIPromptBuilder {
             - If price has reached the EMA value zone with rejection: Permit Market entry.
             - If price is extended: Mandate condition-based pending Limit orders at the EMA pullback level rather than standing aside!
 
-            4. TRADE PLAN & STOP LOSS RESOLUTION (MANDATE DECISIVE ACTION):
-            - STOP LOSS PLACEMENT: Select the safest, most disciplined structural stop loss.
-            - MANDATE ACTIONABLE SETUP (BUY OR SELL):
-              + NEVER default to FLAT merely because price is between Swing High and Swing Low.
-              + If dissenting views express risk caution: Still maintain directional bias with reduced volume (50%) and pending limit entry at EMA support/resistance.
-              + Only conclude FLAT if market volatility is genuinely dead (< 15% of ADR).
-            - RISK/REWARD: Align entry and SL to achieve target 1:\(targetRRStr) R:R.
+            Test both directions against closed bars. Cite prices and timeframes, the strongest counterevidence, trigger and invalidation.
+            Choose FLAT for missing confirmation, insufficient data, unresolved conflict or inadequate reward. For FLAT use N/A for all order fields. Never infer probabilities from agreement or move stops to force R:R.
 
             OUTPUT FORMAT (STANDARD 4 SECTIONS):
             ### 1. D1 Structure
@@ -318,18 +308,20 @@ extension AIPromptBuilder {
             ### 3. H1/M15 Entry Confirmations
             (Read live candle pulse, reaction at EMA, and 3-line RSI momentum).
             ### 4. Trade Plan & Risk Management
-            - Verdict: [BUY or SELL] (Only FLAT if dead volatility < 15% ADR)
+            - Verdict: [BUY / SELL / FLAT]
             - Entry: [Precise price]
             - Stop Loss: [Precise SL price]
             - Take Profit: TP 1 at [Price] | TP 2 at [Price if any]
-            - Volume: [Lot size, e.g. 0.50 lot]
-            - R:R Ratio: [1:\(targetRRStr)]
+            - Volume: N/A
+            - R:R = |TP1 - Entry| / |Entry - SL|, FLAT = N/A
             - Trade Management: [1-2 concise sentences on trailing SL]
 
             STRICT FORMATTING RULE FOR SECTION 4:
             State clear, exact numbers and directives. STRICTLY PROHIBIT verbose parenthetical justifications like "(calculated based on...)", "(protecting above...)", or "(according to profile...)". Keep it clean, direct, and institutional.
 
-            CONCLUDE WITH [PRE-TRADE SETUP SPECIFICATION] AND JSON BLOCK.
+            End with [PRE-TRADE SETUP SPECIFICATION] and one JSON object. Use direction BUY, SELL or FLAT.
+            Use numeric prices for actionable plans and null for all prices on FLAT. Schema:
+            {"direction":"FLAT","entry":null,"stopLoss":null,"takeProfit1":null,"takeProfit2":null,"volume":null}
             """
         }
     }
@@ -345,8 +337,9 @@ extension AIPromptBuilder {
         guard let allBars = bars, !allBars.isEmpty else { return "" }
 
         let entryDate = trade.openedAt
-        let preBars = allBars.filter { $0.date <= entryDate }
-        let relevantBars = preBars.isEmpty ? Array(allBars.suffix(12)) : Array(preBars.suffix(12))
+        // Timestamps mark bar opens. A subsequent open confirms that the preceding bar closed.
+        let ordered = allBars.filter { $0.date <= entryDate }.sorted { $0.date < $1.date }
+        let relevantBars = Array(ordered.dropLast().suffix(12))
         guard !relevantBars.isEmpty else { return "" }
 
         let maxHigh = relevantBars.map(\.high).max() ?? trade.avgEntry

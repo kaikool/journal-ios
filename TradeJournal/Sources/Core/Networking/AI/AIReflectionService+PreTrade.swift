@@ -20,15 +20,16 @@ extension AIReflectionService {
         language: String,
         traderProfile: TraderProfileConfig?,
         sessionSummary: AIAccountSessionSummary?,
-        conversationHistory: [AICoachMessage]?
-    ) async -> [String] {
-        guard !groqKey.isEmpty, !Task.isCancelled else { return [] }
+        conversationHistory: [AICoachMessage]?,
+        specialize: Bool = false
+    ) async -> [(String, String)] {
+        guard (!groqKey.isEmpty || !geminiKey.isEmpty), !Task.isCancelled else { return [] }
         async let worker1 = self.callModelSafe(
             endpoint: Self.groqEndpoint,
             apiKey: groqKey,
-            model: "openai/gpt-oss-120b",
+            model: ForecastLab.models[0],
             action: .critique,
-            prompt: prompt,
+            prompt: prompt + (specialize ? "\nIndependent role: Audit D1/H4 trend and opposing structure. Still return the requested JSON." : ""),
             metrics: metrics,
             language: language,
             traderProfile: traderProfile,
@@ -38,9 +39,9 @@ extension AIReflectionService {
         async let worker2 = self.callModelSafe(
             endpoint: Self.groqEndpoint,
             apiKey: groqKey,
-            model: "qwen/qwen3.8-27b",
+            model: ForecastLab.models[1],
             action: .critique,
-            prompt: prompt,
+            prompt: prompt + (specialize ? "\nIndependent role: Check execution timing, momentum and entry invalidation on closed H1/M15 candles. Still return the requested JSON." : ""),
             metrics: metrics,
             language: language,
             traderProfile: traderProfile,
@@ -50,9 +51,9 @@ extension AIReflectionService {
         async let worker3 = self.callModelSafe(
             endpoint: Self.geminiEndpoint,
             apiKey: geminiKey,
-            model: "gemini-3.5-flash-lite",
+            model: ForecastLab.models[2],
             action: .critique,
-            prompt: prompt,
+            prompt: prompt + (specialize ? "\nIndependent role: Challenge the setup. Test the strongest opposing case and identify missing evidence. Still return the requested JSON." : ""),
             metrics: metrics,
             language: language,
             traderProfile: traderProfile,
@@ -60,7 +61,10 @@ extension AIReflectionService {
             conversationHistory: conversationHistory
         )
         let (res1, res2, res3) = await (worker1, worker2, worker3)
-        return [res1, res2, res3].compactMap { $0 }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return zip(ForecastLab.models, [res1, res2, res3]).compactMap { model, reply in
+            guard let text = reply, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return (model, text)
+        }
     }
 
     func runEnsembleSynthesizer(
@@ -206,7 +210,7 @@ extension AIReflectionService {
             sessionProfiles: [],
             developingProfiles: [],
             detectedPatterns: []
-        )
+        ) + "\nSeparate entry decision quality from outcome. For entry use only evidence available before entry. State N/A for missing evidence. Compare the original plan, actual fills and exits. For open positions identify invalidation without rewriting the original plan."
         
         let keys = resolveEnsembleApiKeys(from: config)
         let validAnalyses = await runParallelEnsembleWorkers(
@@ -218,7 +222,7 @@ extension AIReflectionService {
             traderProfile: nil,
             sessionSummary: sessionSummary,
             conversationHistory: nil
-        )
+        ).map { $0.1 }
         if Task.isCancelled { throw CancellationError() }
         
         if validAnalyses.count >= 2 {
@@ -268,6 +272,27 @@ extension AIReflectionService {
         conversationHistory: [AICoachMessage] = [],
         previousAnalysis: String? = nil
     ) async throws -> String {
+        let report = try await forecastReport(
+            symbol: symbol, d1Bars: d1Bars, h4Bars: h4Bars, h1Bars: h1Bars, m15Bars: m15Bars,
+            language: language, chartImageBase64: chartImageBase64, chartImagesBase64: chartImagesBase64,
+            conversationHistory: conversationHistory, previousAnalysis: previousAnalysis, weights: [:]
+        )
+        return report.text
+    }
+
+    func forecastReport(
+        symbol: String,
+        d1Bars: [MarketBar],
+        h4Bars: [MarketBar],
+        h1Bars: [MarketBar] = [],
+        m15Bars: [MarketBar],
+        language: String? = nil,
+        chartImageBase64: String? = nil,
+        chartImagesBase64: [String]? = nil,
+        conversationHistory: [AICoachMessage] = [],
+        previousAnalysis: String? = nil,
+        weights: [String: Double]
+    ) async throws -> (text: String, responses: [(String, String)]) {
         let (config, sessionSummary, metrics, traderProfile, displayTimeZone, events, historicalTrades) = await MainActor.run { () -> (AiSettingsConfig, AIAccountSessionSummary, TradeMetrics, TraderProfileConfig, String, [ForexFactoryEvent], [Trade]) in
             let ds = TradeDataStore.shared
             let cfg = ds.aiSettings
@@ -276,13 +301,21 @@ extension AIReflectionService {
             let prof = cfg.traderProfile
             let tz = ds.generalSettings.displayTimeZone
             let evs = ForexFactoryService.shared.usdEvents
-            let trades = ds.trades
+            let trades = ds.filteredTrades
             return (cfg, summary, m, prof, tz, evs, trades)
         }
         
         let activeLang = language ?? config.language
         let isVi = activeLang == "vi"
         let hasImage = (chartImageBase64?.isEmpty == false) || (chartImagesBase64?.isEmpty == false)
+        let timing = [("D1", d1Bars, 86400), ("H4", h4Bars, 14400), ("H1", h1Bars, 3600), ("M15", m15Bars, 900)]
+            .compactMap { name, bars, seconds -> String? in
+                guard let last = bars.last else { return nil }
+                let state = last.date.addingTimeInterval(TimeInterval(seconds)) > Date() ? "FORMING" : "CLOSED"
+                return "\(name) \(ISO8601DateFormatter().string(from: last.date)) \(state)"
+            }.joined(separator: " | ")
+        let analogues = ForecastLab.history(m15Bars, now: Date())
+        let evidence = analogues.prompt + "\n" + "Latest bar opens: " + timing + ". Never use forming bars as confirmation. State missing inputs."
         let prompt = AIPromptBuilder.buildPreTradeAnalysisPrompt(
             symbol: symbol,
             d1Bars: d1Bars,
@@ -297,10 +330,10 @@ extension AIReflectionService {
             previousAnalysis: previousAnalysis,
             hasImage: hasImage,
             historicalTrades: historicalTrades
-        )
+        ) + "\n" + evidence
         
         let keys = resolveEnsembleApiKeys(from: config)
-        let validAnalyses = await runParallelEnsembleWorkers(
+        let responses = await runParallelEnsembleWorkers(
             groqKey: keys.groq,
             geminiKey: keys.gemini,
             prompt: prompt,
@@ -308,13 +341,20 @@ extension AIReflectionService {
             language: activeLang,
             traderProfile: traderProfile,
             sessionSummary: sessionSummary,
-            conversationHistory: conversationHistory
+            conversationHistory: conversationHistory,
+            specialize: true
         )
+        let usable = responses.filter { ForecastLab.Signal.parse($0.1) != nil }
+        let support = ForecastLab.support(usable, weights: weights)
+        let validAnalyses = usable.map { model, body in
+            let weight = String(format: "%.2f", weights[model] ?? 1)
+            return "Prior performance weight \(weight)x. Evidence takes precedence.\n" + body
+        }
         if Task.isCancelled { throw CancellationError() }
         
         if validAnalyses.count >= 2 {
             let currentPriceStr = (m15Bars.last ?? h1Bars.last ?? h4Bars.last ?? d1Bars.last).map { Formatters.rawPrice($0.close) } ?? "Market Price"
-            let balStr = sessionSummary.balance.map { Formatters.formatCurrency($0, currency: sessionSummary.accountCurrency) } ?? "$100,000.00"
+            let balStr = sessionSummary.balance.map { Formatters.formatCurrency($0, currency: sessionSummary.accountCurrency) } ?? "N/A"
             let riskNum = traderProfile.numericRiskPercent
             let targetRiskDollars: Decimal = {
                 if let bal = sessionSummary.balance, bal > 0 {
@@ -322,7 +362,7 @@ extension AIReflectionService {
                 }
                 return 0
             }()
-            let targetRiskDollarsStr = String(format: "$%.2f", (targetRiskDollars as NSDecimalNumber).doubleValue)
+            let targetRiskDollarsStr = targetRiskDollars > 0 ? Formatters.formatCurrency(targetRiskDollars, currency: sessionSummary.accountCurrency) : "N/A"
             
             let d1High = d1Bars.suffix(2).first?.high
             let d1Low = d1Bars.suffix(2).first?.low
@@ -363,12 +403,12 @@ extension AIReflectionService {
                 targetRR: traderProfile.targetRiskRewardRatio,
                 analyses: validAnalyses,
                 isVi: isVi,
-                technicalGroundTruth: technicalGroundTruth
+                technicalGroundTruth: technicalGroundTruth + "\n" + evidence + "\n" + support
             )
             
             if let synthesized = await runEnsembleSynthesizer(
                 synthesisPrompt: synthesisPrompt,
-                validAnalyses: validAnalyses,
+                validAnalyses: [],
                 groqKey: keys.groq,
                 geminiKey: keys.gemini,
                 metrics: metrics,
@@ -378,14 +418,18 @@ extension AIReflectionService {
                 conversationHistory: nil
             ) {
                 if Task.isCancelled { throw CancellationError() }
-                return synthesized
+                if ForecastLab.Signal.parse(synthesized) != nil {
+                    return (synthesized, responses)
+                }
+                return (ForecastLab.abstain(vi: isVi), responses)
             }
-        } else if let single = validAnalyses.first {
-            return single
+        } else if let single = usable.first {
+            return (single.1, responses)
         }
         
+        if !responses.isEmpty { return (ForecastLab.abstain(vi: isVi), responses) }
         // Single provider or fallback pipeline
-        return try await requestReflection(
+        let fallback = try await requestReflection(
             action: .critique,
             prompt: prompt,
             metrics: metrics,
@@ -396,5 +440,6 @@ extension AIReflectionService {
             sessionSummary: nil,
             conversationHistory: conversationHistory
         )
+        return (ForecastLab.Signal.parse(fallback) == nil ? ForecastLab.abstain(vi: isVi) : fallback, responses)
     }
 }
