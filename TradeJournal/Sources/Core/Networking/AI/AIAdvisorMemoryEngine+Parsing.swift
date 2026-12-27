@@ -22,7 +22,10 @@ extension AIAdvisorMemoryEngine {
         fallbackVolume: String? = nil,
         accountBalance: Decimal? = nil,
         riskPercentage: Decimal? = nil,
-        targetRiskRewardRatio: Double? = nil
+        targetRiskRewardRatio: Double? = nil,
+        context: CurrencyContext = .default,
+        accountCurrency: String? = nil,
+        customMultiplier: Decimal? = nil
     ) -> AdvisorCommitmentRecord {
         var bias = "FLAT"
         var entry: String? = nil
@@ -151,24 +154,38 @@ extension AIAdvisorMemoryEngine {
         }
         
         // 3. Mathematical Verification of Volume and R:R via AssetContractEngine
+        // Never retain a model-suggested size when account sizing cannot be verified.
+        if accountCurrency != nil { volume = nil }
         if let entryStr = entry, let slStr = sl {
             if let eNum = Self.extractFirstPrice(from: entryStr),
                let sNum = Self.extractFirstPrice(from: slStr),
                eNum > 0, sNum > 0, eNum != sNum {
                 var balNum = accountBalance
-                if balNum == nil, let bStr = balance ?? fallbackBalance {
+                if accountCurrency == nil, balNum == nil, let bStr = balance ?? fallbackBalance {
                     balNum = Self.extractFirstPrice(from: bStr)
                 }
                 let activeRiskPct = riskPercentage ?? Decimal(1)
                 if let b = balNum, b > 0 {
+                    volume = nil
+                    let currency = accountCurrency ?? context.reportingCurrency
+                    let quote = AssetContractEngine.spec(for: symbol).quoteCurrency
+                    let sizingContext: CurrencyContext
+                    if currency.uppercased() == context.reportingCurrency {
+                        sizingContext = context
+                    } else {
+                        let rate = context.rate(from: quote == "USDT" ? "USD" : quote, to: currency)
+                        sizingContext = CurrencyContext(reportingCurrency: currency, rates: rate.map { [quote: $0] } ?? [:])
+                    }
                     if let size = AssetContractEngine.calculatePositionSize(
                         symbol: symbol,
                         balance: b,
                         riskPercentage: activeRiskPct,
                         entryPrice: eNum,
-                        stopLoss: sNum
+                        stopLoss: sNum,
+                        customMultiplier: customMultiplier,
+                        context: sizingContext
                     ) {
-                        volume = String(format: "%.2f lots (Rủi ro $%.2f)", (size.lots as NSDecimalNumber).doubleValue, (size.riskAmount as NSDecimalNumber).doubleValue)
+                        volume = String(format: "%.2f lots (Rủi ro %.2f %@)", (size.lots as NSDecimalNumber).doubleValue, (size.riskAmount as NSDecimalNumber).doubleValue, currency)
                     }
                 }
                 

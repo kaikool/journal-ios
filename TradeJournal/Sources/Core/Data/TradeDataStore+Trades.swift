@@ -235,7 +235,7 @@ extension TradeDataStore {
     /// Reconstructs round trips from raw executions using account profit calculation method
     public func rebuildAccount(accountId: String) {
         let targetId = resolvedAccountId(for: accountId)
-        guard let account = accounts.first(where: { $0.id == targetId }) else { return }
+        guard accounts.contains(where: { $0.id == targetId }) else { return }
         
         let accountFills = executions.filter { accountMatches($0.accountId, targetId) }
         
@@ -252,7 +252,16 @@ extension TradeDataStore {
             return
         }
         
-        let reconstructed = TradeReconstructionEngine.buildRoundTrips(
+        guard let reconstructed = reconstructedTrades(accountId: targetId, fills: accountFills) else {
+            lastSyncError = "Cannot rebuild trades. Check exchange rates and execution prices."
+            return
+        }
+        applyReconstruction(reconstructed, targetId: targetId, accountFills: accountFills)
+    }
+
+    private func reconstructedTrades(accountId: String, fills accountFills: [Execution]) -> [Trade]? {
+        guard let account = accounts.first(where: { $0.id == accountId }) else { return nil }
+        return TradeReconstructionEngine.checkedRoundTrips(
             executions: accountFills,
             options: .init(
                 method: account.profitCalcMethod,
@@ -263,6 +272,9 @@ extension TradeDataStore {
             )
         )
         
+    }
+
+    private func applyReconstruction(_ reconstructed: [Trade], targetId: String, accountFills: [Execution]) {
         // Preserve existing user annotations (notes, tags, mistakes, ratings, risk levels) across rebuilds
         var existingAnnotations: [String: (notes: String?, tags: [String], mistakes: [String], rating: Int?, stopLoss: Decimal?, profitTarget: Decimal?, reviewedAt: Date?, playbookId: String?)] = [:]
         for t in trades where accountMatches(t.accountId, targetId) {
@@ -429,7 +441,8 @@ extension TradeDataStore {
         stopLoss: Decimal? = nil,
         profitTarget: Decimal? = nil,
         playbookId: String? = nil,
-        ruleAssessments: [String: Bool] = [:]
+        ruleAssessments: [String: Bool] = [:],
+        onConversionFailure: () -> Void = {}
     ) {
         let targetId = resolvedAccountId(for: accountId)
         guard accounts.contains(where: { $0.id == targetId }) else {
@@ -473,6 +486,11 @@ extension TradeDataStore {
             newExecutions.append(exitFill)
         }
         
+        let candidate = executions.filter { accountMatches($0.accountId, targetId) } + newExecutions
+        guard let rebuilt = reconstructedTrades(accountId: targetId, fills: candidate) else {
+            onConversionFailure()
+            return
+        }
         for fill in newExecutions {
             if !fill.contentHash.isEmpty {
                 executionHashes.insert(fill.dedupKey)
@@ -480,7 +498,7 @@ extension TradeDataStore {
             executions.append(fill)
         }
         
-        rebuildAccount(accountId: targetId)
+        applyReconstruction(rebuilt, targetId: targetId, accountFills: candidate)
         
         if let idx = trades.firstIndex(where: { t in
             t.accountId == targetId &&
@@ -584,7 +602,8 @@ extension TradeDataStore {
         rating: Int? = nil,
         stopLoss: Decimal? = nil,
         profitTarget: Decimal? = nil,
-        playbookId: String? = nil
+        playbookId: String? = nil,
+        onConversionFailure: () -> Void = {}
     ) -> String {
         guard let trade = trades.first(where: { $0.key == key }) else { return key }
         let accId = trade.accountId
@@ -610,12 +629,6 @@ extension TradeDataStore {
         let otherReferencedIds = Set(trades.filter { $0.key != key }.flatMap(\.executionIds))
         let oldIds = Set(trade.executionIds).subtracting(otherReferencedIds)
         let oldFills = executions.filter { oldIds.contains($0.id) }
-        for fill in oldFills where !fill.contentHash.isEmpty {
-            executionHashes.remove(fill.dedupKey)
-        }
-        executions.removeAll { oldIds.contains($0.id) }
-        pendingDeletedExecutionIds.formUnion(oldIds)
-        
         let cleanSymbol = symbol.uppercased().trimmingCharacters(in: .whitespaces)
         let entrySide: ExecutionSide = (direction == .long) ? .buy : .sell
         let halfFee = (exitPrice != nil) ? (fee / 2) : fee
@@ -648,6 +661,17 @@ extension TradeDataStore {
             newExecutions.append(exitFill)
         }
         
+        let candidate = executions.filter { accountMatches($0.accountId, accId) && !oldIds.contains($0.id) } + newExecutions
+        guard let rebuilt = reconstructedTrades(accountId: accId, fills: candidate) else {
+            onConversionFailure()
+            return key
+        }
+        for fill in oldFills where !fill.contentHash.isEmpty {
+            executionHashes.remove(fill.dedupKey)
+        }
+        executions.removeAll { oldIds.contains($0.id) }
+        pendingDeletedExecutionIds.formUnion(oldIds)
+
         for fill in newExecutions {
             if !fill.contentHash.isEmpty {
                 executionHashes.insert(fill.dedupKey)
@@ -657,7 +681,7 @@ extension TradeDataStore {
         
         // Remove the stale row before rebuild so it cannot be preserved as a broker-synced trade.
         trades.removeAll { $0.key == key }
-        rebuildAccount(accountId: accId)
+        applyReconstruction(rebuilt, targetId: accId, accountFills: candidate)
         
         var updatedKey = key
         if let idx = trades.firstIndex(where: { t in

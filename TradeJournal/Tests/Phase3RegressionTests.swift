@@ -455,3 +455,43 @@ final class Phase3RegressionTests: XCTestCase {
         XCTAssertEqual(rows[1], ["1", "2;3", "4"])
     }
 }
+
+extension Phase3RegressionTests {
+    func testSizeNeverRoundsAboveBudget() {
+        XCTAssertNil(AssetContractEngine.calculatePositionSize(
+            symbol: "XAUUSD", balance: 100, riskPercentage: 1, entryPrice: 2000, stopLoss: 1990
+        ))
+        let result = AssetContractEngine.calculatePositionSize(
+            symbol: "XAUUSD", balance: 1999, riskPercentage: 1, entryPrice: 2000, stopLoss: 1990
+        )
+        XCTAssertEqual(result?.lots, Decimal(string: "0.01"))
+        XCTAssertEqual(result?.riskAmount, 10)
+    }
+
+    func testMissingRateDefersReconstructionAndSizing() {
+        let context = CurrencyContext(reportingCurrency: "USD", rates: [:])
+        XCTAssertNil(AssetContractEngine.calculateGrossPnl(
+            symbol: "EURGBP", direction: .long, quantity: 1, entryPrice: 0.85, exitPrice: 0.86, context: context
+        ))
+        XCTAssertNil(AssetContractEngine.calculatePositionSize(
+            symbol: "EURGBP", balance: 10000, riskPercentage: 1, entryPrice: 0.85, stopLoss: 0.84, context: context
+        ))
+        let fills = [
+            Execution(accountId: "a", symbol: "EURGBP", side: .buy, quantity: 1, price: 0.85, executedAt: Date(timeIntervalSince1970: 1)),
+            Execution(accountId: "a", symbol: "EURGBP", side: .sell, quantity: 1, price: 0.86, executedAt: Date(timeIntervalSince1970: 2))
+        ]
+        XCTAssertNil(TradeReconstructionEngine.checkedRoundTrips(executions: fills, options: .init(context: context)))
+    }
+
+    func testAdvisorReplacesUnsafeVolumeUsingAccountCurrencyAndMultiplier() {
+        let text = #"{"entry":2000,"stopLoss":1990,"volume":"10 lots"}"#
+        let engine = AIAdvisorMemoryEngine.shared
+        let context = CurrencyContext(reportingCurrency: "USD", rates: ["EUR": 2])
+        let sized = engine.extractCommitment(from: text, symbol: "XAUUSD", accountBalance: 10000,
+                                             riskPercentage: 1, context: context, accountCurrency: "EUR", customMultiplier: 50)
+        XCTAssertEqual(sized.volume, "0.40 lots (Rủi ro 100.00 EUR)")
+        let small = engine.extractCommitment(from: text, symbol: "XAUUSD", accountBalance: 100,
+                                             riskPercentage: 1, context: context, accountCurrency: "USD")
+        XCTAssertNil(small.volume)
+    }
+}

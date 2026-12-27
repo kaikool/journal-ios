@@ -75,7 +75,7 @@ public struct TradeDetailView: View {
         if trade.isStopLossInProfit || trade.isStopLossAtBreakeven {
             return 0
         }
-        let gross = AssetContractEngine.calculateGrossPnl(
+        guard let gross = AssetContractEngine.calculateGrossPnl(
             symbol: trade.symbol,
             direction: trade.direction,
             quantity: activeVolume,
@@ -84,13 +84,13 @@ public struct TradeDetailView: View {
             customMultiplier: AssetContractEngine.customMultiplier(for: trade.symbol, multipliers: dataStore.multipliers),
             conversionRates: dataStore.currencyConversion.rates,
             reportingCurrency: env.currentCurrency
-        )
+        ) else { return nil }
         return abs(gross)
     }
     
     private var lockedProfitAmount: Decimal? {
         guard trade.isStopLossInProfit, let sl = trade.stopLoss, trade.avgEntry > 0, activeVolume > 0 else { return nil }
-        let gross = AssetContractEngine.calculateGrossPnl(
+        guard let gross = AssetContractEngine.calculateGrossPnl(
             symbol: trade.symbol,
             direction: trade.direction,
             quantity: activeVolume,
@@ -99,13 +99,13 @@ public struct TradeDetailView: View {
             customMultiplier: AssetContractEngine.customMultiplier(for: trade.symbol, multipliers: dataStore.multipliers),
             conversionRates: dataStore.currencyConversion.rates,
             reportingCurrency: env.currentCurrency
-        )
+        ) else { return nil }
         return max(0, gross)
     }
     
     private var targetAmount: Decimal? {
         guard let tp = trade.profitTarget, trade.avgEntry > 0, activeVolume > 0 else { return nil }
-        let gross = AssetContractEngine.calculateGrossPnl(
+        guard let gross = AssetContractEngine.calculateGrossPnl(
             symbol: trade.symbol,
             direction: trade.direction,
             quantity: activeVolume,
@@ -114,7 +114,7 @@ public struct TradeDetailView: View {
             customMultiplier: AssetContractEngine.customMultiplier(for: trade.symbol, multipliers: dataStore.multipliers),
             conversionRates: dataStore.currencyConversion.rates,
             reportingCurrency: env.currentCurrency
-        )
+        ) else { return nil }
         return max(0, gross)
     }
     

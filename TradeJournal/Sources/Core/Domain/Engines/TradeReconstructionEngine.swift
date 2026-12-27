@@ -73,13 +73,14 @@ public enum TradeReconstructionEngine {
     }
     
     /// Converts a broker-reported monetary amount (commission / swap) into the reporting currency.
-    private static func toReportingCurrency(_ amount: Decimal, options: Options) -> Decimal {
+    private static func toReportingCurrency(_ amount: Decimal, options: Options) -> Decimal? {
+        if amount == 0 { return 0 }
         let account = options.accountCurrency
         let reporting = options.context.reportingCurrency
         if account == reporting { return amount }
         guard let converted = options.context.convert(amount, from: account, to: reporting) else {
-            AppLogger.warning("No \(account)->\(reporting) rate configured; amount \(amount) kept in \(account).")
-            return amount
+            AppLogger.warning("No \(account)->\(reporting) rate configured; reconstruction deferred.")
+            return nil
         }
         return converted
     }
@@ -198,6 +199,11 @@ public enum TradeReconstructionEngine {
         executions: [Execution],
         options: Options = Options()
     ) -> [Trade] {
+        checkedRoundTrips(executions: executions, options: options) ?? []
+    }
+
+    // A failed conversion must never replace a complete account with partial results.
+    static func checkedRoundTrips(executions: [Execution], options: Options) -> [Trade]? {
         var trips: [Trade] = []
         var keyCollisions: [String: Int] = [:]
         
@@ -239,8 +245,9 @@ public enum TradeReconstructionEngine {
             for item in group {
                 let execution = item.execution
                 var signedQty = execution.side == .buy ? execution.quantity : -execution.quantity
-                var feeRemaining = toReportingCurrency(execution.fee, options: options)
-                var swapRemaining = toReportingCurrency(execution.swap ?? 0, options: options)
+                guard var feeRemaining = toReportingCurrency(execution.fee, options: options),
+                      var swapRemaining = toReportingCurrency(execution.swap ?? 0, options: options)
+                else { return nil }
                 // Default fees are derived once for the whole execution and then allocated across
                 // the entry/exit chunks it produces. This keeps "execution" mode fees from being
                 // charged again for every split or flip chunk, and keeps unit mode totals exact.
@@ -297,7 +304,7 @@ public enum TradeReconstructionEngine {
                         let avgMatchedEntry = exitQty > 0 ? (matchedNotional / exitQty) : 0
                         let exitNotional = exitQty * execution.price
                         
-                        let chunkGross = AssetContractEngine.calculateGrossPnlDetailed(
+                        guard let chunkGross = AssetContractEngine.calculateGrossPnlDetailed(
                             symbol: symbol,
                             direction: activeCycle.direction,
                             quantity: exitQty,
@@ -306,7 +313,7 @@ public enum TradeReconstructionEngine {
                             customMultiplier: customMultiplier,
                             context: options.context,
                             entryNotional: matchedNotional
-                        ).amount
+                        ).convertedAmount else { return nil }
                         
                         // Fee, default fee and swap are split proportionally over the chunks of this
                         // execution. Multiplying before dividing keeps the split exact, and the last

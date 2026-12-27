@@ -72,6 +72,7 @@ public enum AssetContractEngine {
     public struct GrossPnlResult: Sendable, Equatable {
         /// P&L expressed in the reporting currency (equal to `quoteAmount` when the conversion was impossible).
         public let amount: Decimal
+        public var convertedAmount: Decimal? { isConverted ? amount : nil }
         /// Raw P&L denominated in the instrument's quote currency.
         public let quoteAmount: Decimal
         public let quoteCurrency: String
@@ -456,7 +457,7 @@ public enum AssetContractEngine {
         customMultiplier: Decimal? = nil,
         conversionRates: [String: Decimal] = [:],
         reportingCurrency: String = "USD"
-    ) -> Decimal {
+    ) -> Decimal? {
         let context = CurrencyContext(reportingCurrency: reportingCurrency, rates: conversionRates, isEnabled: true)
         return calculateGrossPnlDetailed(
             symbol: symbol,
@@ -466,7 +467,7 @@ public enum AssetContractEngine {
             exitPrice: exitPrice,
             customMultiplier: customMultiplier,
             context: context
-        ).amount
+        ).convertedAmount
     }
     
     /// Convenience wrapper using an explicit conversion context.
@@ -478,7 +479,7 @@ public enum AssetContractEngine {
         exitPrice: Decimal,
         customMultiplier: Decimal? = nil,
         context: CurrencyContext
-    ) -> Decimal {
+    ) -> Decimal? {
         calculateGrossPnlDetailed(
             symbol: symbol,
             direction: direction,
@@ -487,7 +488,7 @@ public enum AssetContractEngine {
             exitPrice: exitPrice,
             customMultiplier: customMultiplier,
             context: context
-        ).amount
+        ).convertedAmount
     }
     
     // MARK: - Pips & Points Decomposition
@@ -509,9 +510,8 @@ public enum AssetContractEngine {
     
     // MARK: - Mathematical Position Sizing (Volume / Lots)
     
-    /// Computes the exact mathematically sound position size (in lots) for a given account balance,
-    /// risk percentage (e.g. 5.0 for 5%), entry price, and stop loss.
-    /// Zero hardcoding: Uses authentic contract size, pip size, quote currency, and live conversion rates.
+    /// Floors to a 0.01 lot increment and reports the resulting price risk before fees.
+    /// Returns nil if the minimum exceeds the budget or the quote cannot be converted.
     public static func calculatePositionSize(
         symbol: String,
         balance: Decimal,
@@ -540,13 +540,14 @@ public enum AssetContractEngine {
             customMultiplier: customMultiplier,
             context: context
         )
-        let riskPerOneLot = abs(oneLotResult.amount)
+        guard let converted = oneLotResult.convertedAmount else { return nil }
+        let riskPerOneLot = abs(converted)
         guard riskPerOneLot > 0 else { return nil }
         
         let rawLots = riskAmount / riskPerOneLot
         // Round to 2 decimal places (standard micro-lots 0.01)
         let handler = NSDecimalNumberHandler(
-            roundingMode: .plain,
+            roundingMode: .down,
             scale: 2,
             raiseOnExactness: false,
             raiseOnOverflow: false,
@@ -555,7 +556,9 @@ public enum AssetContractEngine {
         )
         let roundedLots = (rawLots as NSDecimalNumber).rounding(accordingToBehavior: handler) as Decimal
         
-        return (lots: max(0.01, roundedLots), riskAmount: riskAmount, pips: pips, riskPerOneLot: riskPerOneLot)
+        let actualRisk = roundedLots * riskPerOneLot
+        guard roundedLots >= 0.01, actualRisk <= riskAmount else { return nil }
+        return (lots: roundedLots, riskAmount: actualRisk, pips: pips, riskPerOneLot: riskPerOneLot)
     }
     
     /// Formats human-readable pip and point movement string (e.g. "+4.00 giá (+40.0 pips)").

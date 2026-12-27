@@ -6,9 +6,6 @@ extension TradeAICoachViewModel {
     
     public func buildLivePositionSnapshot(dataStore: TradeDataStore, isVi: Bool) -> String {
         let currentTrade = dataStore.trades.first(where: { $0.key == trade.key }) ?? trade
-        let accountCurrency = dataStore.accounts.first(where: { $0.id == currentTrade.accountId })?.currency
-            ?? dataStore.accounts.first(where: { $0.id == dataStore.selectedAccountId })?.currency
-            ?? "USD"
         let latestBar = activeBars?.last
         let curPrice: Decimal = {
             if let barClose = latestBar?.close {
@@ -42,17 +39,17 @@ extension TradeAICoachViewModel {
         let pipsDeltaStr = Formatters.pips(pipsDeltaDouble, signed: true)
         
         // Unrealized P&L
-        let unpnl: Decimal = {
+        let unpnl: Decimal? = {
             if isOpen {
-                let floatingGross = AssetContractEngine.calculateGrossPnl(
+                guard let floatingGross = AssetContractEngine.calculateGrossPnl(
                     symbol: currentTrade.symbol,
                     direction: currentTrade.direction,
                     quantity: activeVol,
                     entryPrice: currentTrade.avgEntry,
                     exitPrice: curPrice,
                     customMultiplier: AssetContractEngine.customMultiplier(for: currentTrade.symbol, multipliers: dataStore.multipliers),
-                    conversionRates: dataStore.currencyConversion.rates
-                )
+                    context: dataStore.currencyConversion.context
+                ) else { return nil }
                 if currentTrade.isPartiallyClosed {
                     return currentTrade.netPnl + floatingGross
                 }
@@ -61,7 +58,7 @@ extension TradeAICoachViewModel {
                 return currentTrade.netPnl
             }
         }()
-        let unpnlStr = Formatters.formatPnL(unpnl, currency: accountCurrency)
+        let unpnlStr = unpnl.map { Formatters.formatPnL($0, currency: dataStore.currencyConversion.reportingCurrency) } ?? "N/A"
         
         // R Multiple
         let rMultStr: String = {

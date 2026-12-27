@@ -65,7 +65,7 @@ public final class AddTradeViewModel: ObservableObject {
 
     public func estimatedPnl(dataStore: TradeDataStore) -> Decimal? {
         guard let exit = exitPrice, entryPrice > 0, quantity > 0 else { return nil }
-        let gross = AssetContractEngine.calculateGrossPnl(
+        guard let gross = AssetContractEngine.calculateGrossPnl(
             symbol: symbol,
             direction: direction,
             quantity: quantity,
@@ -74,7 +74,7 @@ public final class AddTradeViewModel: ObservableObject {
             customMultiplier: AssetContractEngine.customMultiplier(for: symbol, multipliers: dataStore.multipliers),
             conversionRates: dataStore.currencyConversion.rates,
             reportingCurrency: dataStore.currencyConversion.reportingCurrency
-        )
+        ) else { return nil }
         return gross - fee
     }
 
@@ -111,6 +111,7 @@ public final class AddTradeViewModel: ObservableObject {
             return
         }
 
+        var failed = false
         dataStore.addManualTrade(
             accountId: targetAccId,
             symbol: symbol,
@@ -128,8 +129,13 @@ public final class AddTradeViewModel: ObservableObject {
             stopLoss: stopLoss,
             profitTarget: profitTarget,
             playbookId: selectedPlaybookId.isEmpty ? nil : selectedPlaybookId,
-            ruleAssessments: ruleAssessments
+            ruleAssessments: ruleAssessments,
+            onConversionFailure: { failed = true }
         )
+        if failed {
+            errorMessage = "Cannot save trade. Check exchange rates and execution prices."
+            return
+        }
 
         onSuccess()
     }

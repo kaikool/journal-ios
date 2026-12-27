@@ -19,7 +19,7 @@ final class PersistenceSafetyTests: XCTestCase {
         super.tearDown()
     }
     
-    func testDecodeStoreFromValidPrimaryFile() throws {
+    private func sampleStore() -> TradeDataStore.PersistedStore {
         let store = TradeDataStore.PersistedStore(
             schemaVersion: 1,
             accounts: [Account(id: "acc-1", name: "Main MT5", currency: "USD", initialBalance: 10000)],
@@ -49,7 +49,24 @@ final class PersistenceSafetyTests: XCTestCase {
             deletedPlaybookIds: nil,
             deletedProgressRuleIds: nil
         )
-        
+        return store
+    }
+
+    func testBackupRotationPreservesPreviousPrimary() throws {
+        let store = sampleStore()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .prettyPrinted
+        let previous = try encoder.encode(store)
+        try previous.write(to: primaryUrl)
+        try Data("stale".utf8).write(to: backupUrl)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 0)], ofItemAtPath: backupUrl.path)
+        TradeDataStore.writeStoreToDisk(store, primaryUrl: primaryUrl, backupUrl: backupUrl)
+        XCTAssertEqual(try Data(contentsOf: backupUrl), previous)
+        XCTAssertNoThrow(try JSONDecoder().decode(TradeDataStore.PersistedStore.self, from: Data(contentsOf: primaryUrl)))
+    }
+
+    func testDecodeStoreFromValidPrimaryFile() throws {
+        let store = sampleStore()
         let data = try JSONEncoder().encode(store)
         try data.write(to: primaryUrl)
         

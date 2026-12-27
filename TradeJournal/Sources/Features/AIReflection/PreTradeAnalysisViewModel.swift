@@ -112,7 +112,10 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
             fallbackBalance: balStr,
             accountBalance: session.balance,
             riskPercentage: riskPct,
-            targetRiskRewardRatio: targetRR
+            targetRiskRewardRatio: targetRR,
+            context: dataStore.currencyConversion.context,
+            accountCurrency: session.accountCurrency,
+            customMultiplier: AssetContractEngine.customMultiplier(for: symbol, multipliers: dataStore.multipliers)
         )
     }
     
@@ -310,7 +313,10 @@ public final class PreTradeAnalysisViewModel: ObservableObject {
                 fallbackBalance: balStr,
                 accountBalance: session.balance,
                 riskPercentage: riskPct,
-                targetRiskRewardRatio: targetRR
+                targetRiskRewardRatio: targetRR,
+                context: dataStore.currencyConversion.context,
+                accountCurrency: session.accountCurrency,
+                customMultiplier: AssetContractEngine.customMultiplier(for: symbol, multipliers: dataStore.multipliers)
             )
             self.currentCommitment = commitment
             AIAdvisorMemoryEngine.shared.saveCommitment(commitment)

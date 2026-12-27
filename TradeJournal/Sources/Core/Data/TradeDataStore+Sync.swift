@@ -70,6 +70,7 @@ extension TradeDataStore {
             return
         }
         guard !persistenceRecoveryFailed else {
+            lastSyncError = "Supabase sync skipped because local persistence recovery failed."
             AppLogger.warning("Skipping Supabase sync because local persistence recovery failed.")
             return
         }
@@ -106,9 +107,14 @@ extension TradeDataStore {
                 self.lastSyncError = nil
             }
         }
+        var completed = false
         defer {
-            if !isBackground && SupabaseSyncRunTracker.shared.isCurrent(runID) {
-                self.isSyncing = false
+            if SupabaseSyncRunTracker.shared.isCurrent(runID) {
+                if !completed {
+                    lastSyncError = "Supabase sync interrupted."
+                    lastSyncSummary = nil
+                }
+                if !isBackground { self.isSyncing = false }
             }
         }
         
@@ -149,7 +155,6 @@ extension TradeDataStore {
             return
         }
 
-        let totalRecords = ctx.accountsCount + ctx.tradesCount + ctx.executionsCount + ctx.propCount
         deduplicateAndCleanAccounts()
         if isBackground {
             performSaveToDiskAsync()
@@ -157,31 +162,26 @@ extension TradeDataStore {
             saveToDisk(immediate: true)
         }
 
-        // A finished cloud sync counts as a sync even when it runs outside SyncManager (background
-        // backup, a connection test, restore), so "Last sync" reflects it too.
-        await MainActor.run {
-            guard SupabaseSyncRunTracker.shared.isCurrent(runID) else { return }
-            self.lastSyncDate = Date()
+        guard !Task.isCancelled, SupabaseSyncRunTracker.shared.isCurrent(runID) else { return }
+        completed = true
+        recordSupabaseOutcome(ctx, isBackground: isBackground)
+    }
+
+    func recordSupabaseOutcome(_ ctx: SupabaseSyncContext, isBackground: Bool) {
+        let totalRecords = ctx.accountsCount + ctx.tradesCount + ctx.executionsCount + ctx.propCount
+        if !ctx.warnings.isEmpty {
+            lastSyncError = ctx.warnings.joined(separator: "\n")
+            lastSyncSummary = "Supabase sync incomplete."
+            AppLogger.warning("Supabase sync incomplete (\(ctx.warnings.count) warnings).")
+            return
         }
-        
+        // A combined run commits its timestamp only after all providers succeed.
+        if !SyncManager.shared.isSyncing { lastSyncDate = Date() }
+        lastSyncError = nil
         if !isBackground {
-            await MainActor.run {
-                guard SupabaseSyncRunTracker.shared.isCurrent(runID) else { return }
-                if totalRecords > 0 {
-                    var summary = "Supabase sync successful: Downloaded \(ctx.accountsCount) accounts, \(ctx.tradesCount) trades, \(ctx.executionsCount) executions, \(ctx.propCount) prop accounts."
-                    if !ctx.warnings.isEmpty {
-                        summary += " (Warnings: \(ctx.warnings.joined(separator: "; ")))"
-                    }
-                    self.lastSyncSummary = summary
-                    self.lastSyncError = nil
-                } else if !ctx.warnings.isEmpty {
-                    self.lastSyncError = ctx.warnings.joined(separator: "\n")
-                } else {
-                    self.lastSyncSummary = "Supabase connection successful. Local and cloud data are synchronized (0 new records)."
-                    self.lastSyncError = nil
-                }
-                self.isSyncing = false
-            }
+            lastSyncSummary = totalRecords > 0
+                ? "Supabase sync successful: Downloaded \(ctx.accountsCount) accounts, \(ctx.tradesCount) trades, \(ctx.executionsCount) executions, \(ctx.propCount) prop accounts."
+                : "Supabase connection successful. Local and cloud data are synchronized (0 new records)."
         }
         AppLogger.info("Supabase sync completed (isBackground=\(isBackground)): Accounts=\(ctx.accountsCount), Trades=\(ctx.tradesCount), Executions=\(ctx.executionsCount)")
     }

@@ -96,7 +96,7 @@ public struct EditManualTradeSheet: View {
     
     private var estimatedPnl: Decimal? {
         guard let exit = exitPrice, entryPrice > 0, quantity > 0 else { return nil }
-        let gross = AssetContractEngine.calculateGrossPnl(
+        guard let gross = AssetContractEngine.calculateGrossPnl(
             symbol: symbol,
             direction: direction,
             quantity: quantity,
@@ -105,7 +105,7 @@ public struct EditManualTradeSheet: View {
             customMultiplier: AssetContractEngine.customMultiplier(for: symbol, multipliers: dataStore.multipliers),
             conversionRates: dataStore.currencyConversion.rates,
             reportingCurrency: dataStore.currencyConversion.reportingCurrency
-        )
+        ) else { return nil }
         return gross - fee
     }
     
@@ -460,6 +460,7 @@ public struct EditManualTradeSheet: View {
             let mergedFee = feesEdited ? fee : latest.fees
             let mergedOpenedAt = openedAtEdited ? openedAt : latest.openedAt
 
+            var failed = false
             savedKey = dataStore.updateManualTrade(
                 key: trade.key,
                 symbol: mergedSymbol,
@@ -476,8 +477,13 @@ public struct EditManualTradeSheet: View {
                 rating: mergedRating,
                 stopLoss: mergedStopLoss,
                 profitTarget: mergedProfitTarget,
-                playbookId: mergedPlaybookId
+                playbookId: mergedPlaybookId,
+                onConversionFailure: { failed = true }
             )
+            if failed {
+                errorMessage = "Cannot save trade. Check exchange rates and execution prices."
+                return
+            }
         } else {
             // Synced trade OR manual trade where only annotations/targets changed
             // Safely update annotations in-place WITHOUT touching executions or rebuilding account!

@@ -215,3 +215,20 @@ final class Phase5SyncPersistenceRegressionTests: XCTestCase {
         XCTAssertEqual(store.resolvedAccountId(for: "the5ers_123"), "the5ers_123")
     }
 }
+
+extension Phase5SyncPersistenceRegressionTests {
+    @MainActor
+    func testPartialSyncPreservesLastSuccessfulDate() {
+        let store = TradeDataStore(loadFromDisk: false)
+        let previous = store.lastSyncDate
+        var context = SupabaseSyncContext()
+        context.tradesCount = 3
+        context.warnings = ["Attachments unavailable"]
+        for background in [false, true] {
+            store.recordSupabaseOutcome(context, isBackground: background)
+            XCTAssertEqual(store.lastSyncDate, previous)
+            XCTAssertEqual(store.lastSyncError, "Attachments unavailable")
+            XCTAssertEqual(store.lastSyncSummary, "Supabase sync incomplete.")
+        }
+    }
+}

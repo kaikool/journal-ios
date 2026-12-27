@@ -288,9 +288,6 @@ public final class SyncManager: ObservableObject {
             }
         }
         
-        let now = Date()
-        self.lastSyncDate = now
-        TradeDataStore.shared.lastSyncDate = now
         
         if !isActiveSyncRun(generation) {
             if self.activeSyncGeneration == generation {
@@ -303,6 +300,11 @@ public final class SyncManager: ObservableObject {
         // Minimalist status report: "Last sync: 6m ago" without cluttering trade counts
         let actualErrors = results.filter { !$0.success && !($0.error?.lowercased().contains("cancel") ?? false) }
         
+        if !results.isEmpty && results.allSatisfy({ $0.success }) {
+            let now = Date()
+            self.lastSyncDate = now
+            TradeDataStore.shared.lastSyncDate = now
+        }
         if actualErrors.isEmpty {
             let summary = self.formattedLastSyncTime
             TradeDataStore.shared.lastSyncSummary = summary

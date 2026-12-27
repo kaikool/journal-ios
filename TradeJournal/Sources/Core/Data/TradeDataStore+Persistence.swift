@@ -231,7 +231,7 @@ extension TradeDataStore {
     /// How long a backup stays valid before the next save rotates it.
     fileprivate static let backupRotationInterval: TimeInterval = 3600
 
-    nonisolated fileprivate static func writeStoreToDisk(_ store: PersistedStore, primaryUrl: URL, backupUrl: URL) {
+    nonisolated static func writeStoreToDisk(_ store: PersistedStore, primaryUrl: URL, backupUrl: URL) {
         do {
             let data = try JSONEncoder().encode(store)
             
@@ -247,8 +247,11 @@ extension TradeDataStore {
                fileManager.fileExists(atPath: primaryUrl.path),
                let existing = try? Data(contentsOf: primaryUrl),
                (try? JSONDecoder().decode(PersistedStore.self, from: existing)) != nil {
-                try? FileManager.default.removeItem(at: backupUrl)
-                try? FileManager.default.copyItem(at: primaryUrl, to: backupUrl)
+                do {
+                    try existing.write(to: backupUrl, options: .atomic)
+                } catch {
+                    AppLogger.error("Backup refresh failed: \(error.localizedDescription)")
+                }
             }
             
             try data.write(to: primaryUrl, options: .atomic)
