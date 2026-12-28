@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -18,11 +19,13 @@ public struct NavigationDrawerView: View {
     @ObservedObject private var syncManager = SyncManager.shared
     @ObservedObject private var realtime = SupabaseRealtimeService.shared
     @Environment(\.colorScheme) private var colorScheme
-    // Refresh time-dependent labels without replacing the drawer or its scroll view.
-    @State private var refreshToken = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var localSyncing = false
-    @State private var isSpinnerActive = false
-    
+    @State private var accountsLoaded = false
+    @State private var scopeAccounts: [Account] = []
+    @State private var scopedAccount: Account?
+    @State private var syncStatus = (text: "", color: Color.clear)
+
     private let refreshTick = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
     
     public init() {}
@@ -40,7 +43,6 @@ public struct NavigationDrawerView: View {
     ]
     
     public var body: some View {
-        let _ = refreshToken
         VStack(alignment: .leading, spacing: 0) {
             headerView
             
@@ -70,16 +72,16 @@ public struct NavigationDrawerView: View {
             
             footerBar
         }
+        .onChange(of: env.isDrawerOpen, initial: true) { _, _ in
+            refreshDrawer()
+        }
+        .onReceive(Publishers.Merge3(dataStore.objectWillChange, syncManager.objectWillChange, realtime.objectWillChange)
+            .receive(on: DispatchQueue.main)) { _ in
+            // Read after @Published writes and account cache invalidation complete.
+            refreshDrawer()
+        }
         .onReceive(refreshTick) { _ in
-            if env.isDrawerOpen {
-                refreshToken += 1
-            }
-        }
-        .onChange(of: env.isDrawerOpen) { _, open in
-            if open { refreshToken += 1 }
-        }
-        .onChange(of: isSyncRunning) { _, running in
-            startSpinner(running)
+            if env.isDrawerOpen { syncStatus = syncLine }
         }
         .frame(width: 300)
         // The page shows through only faintly: the panel stays a light surface, with the glass tiles
@@ -120,11 +122,11 @@ public struct NavigationDrawerView: View {
         let updated = relativeTime(since: latestOf(syncManager.lastSyncDate, dataStore.lastSyncDate, realtime.lastEventDate))
         switch realtime.state {
         case .connected:
-            return (updated.map { "Live · updated \($0)" } ?? "Live", AppColors.profit)
+            return (updated.map { "Live · Last sync: \($0)" } ?? "Live", AppColors.profit)
         case .connecting, .reconnecting:
             return ("Connecting…", AppColors.brand)
         case .disconnected:
-            return (updated.map { "Updated \($0)" } ?? "Offline", AppColors.secondaryText)
+            return (updated.map { "Last sync: \($0)" } ?? "Offline", AppColors.secondaryText)
         }
     }
     
@@ -143,7 +145,7 @@ public struct NavigationDrawerView: View {
     }
     
     private var headerView: some View {
-        let line = syncLine
+        let line = syncStatus
         
         return HStack(spacing: 10) {
             LogoMarkView(size: 30)
@@ -191,23 +193,21 @@ public struct NavigationDrawerView: View {
     
     // MARK: - Account Scope
     
-    /// The accounts the combined scope covers. When no account is marked as displayed, the pages still
-    /// show the data of every account, so all accounts stand in.
-    private var scopeAccounts: [Account] {
-        dataStore.visibleAccounts.isEmpty ? dataStore.accounts : dataStore.visibleAccounts
-    }
-    
-    /// The pages are viewed either in one account or in all of them. "all", the default id and an
-    /// unknown id cover every account in scope; with a single one, that account is the scope.
-    private var scopedAccount: Account? {
+    private func refreshDrawer() {
+        let visible = dataStore.visibleAccounts
+        let accounts = visible.isEmpty ? dataStore.accounts : visible
+        accountsLoaded = dataStore.isLoaded
+        scopeAccounts = accounts
         let id = dataStore.selectedAccountId
         if !id.isEmpty, id != "all", id != "default-acc",
            let match = dataStore.accounts.first(where: { $0.id.isEquivalentAccountId(to: id) }) {
-            return match
+            scopedAccount = match
+        } else {
+            scopedAccount = accounts.count == 1 ? accounts.first : nil
         }
-        return scopeAccounts.count == 1 ? scopeAccounts.first : nil
+        syncStatus = syncLine
     }
-    
+
     private func shortName(_ raw: String) -> String {
         var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let replacements: [(String, String)] = [
@@ -234,7 +234,8 @@ public struct NavigationDrawerView: View {
     }
     
     private var scopeTitle: String {
-        scopedAccount.map { shortName($0.name) } ?? "All Accounts"
+        if !accountsLoaded && scopeAccounts.isEmpty { return "Loading accounts…" }
+        return scopedAccount.map { shortName($0.name) } ?? "All Accounts"
     }
     
     /// One account shows its balance; the combined scope shows how many accounts it covers, because
@@ -244,6 +245,7 @@ public struct NavigationDrawerView: View {
             let currency = account.currency.isEmpty ? "USD" : account.currency
             return Formatters.formatCurrency(account.initialBalance, currency: currency, isPrivate: env.isPrivacyModeEnabled)
         }
+        if !accountsLoaded && scopeAccounts.isEmpty { return "" }
         let count = scopeAccounts.count
         return count == 1 ? "1 account" : "\(count) accounts"
     }
@@ -383,31 +385,23 @@ public struct NavigationDrawerView: View {
         localSyncing || dataStore.isSyncing || syncManager.isSyncing
     }
     
-    /// The turn starts from the state change itself: an animation keyed on the flag alone never
-    /// fires when the view already shows the running state (GlobalSyncBannerView idiom).
-    private func startSpinner(_ running: Bool) {
-        withAnimation(running ? Animation.linear(duration: 1).repeatForever(autoreverses: false) : .default) {
-            isSpinnerActive = running
-        }
-    }
-    
     private func syncNow() {
-        guard !localSyncing else { return }
+        guard !isSyncRunning else { return }
         localSyncing = true
-        startSpinner(true)
-        refreshToken += 1
+        syncStatus = syncLine
         Task {
             await dataStore.performGlobalSync()
             localSyncing = false
-            startSpinner(false)
-            refreshToken += 1
+            refreshDrawer()
         }
     }
-    
+
+    private var effectiveScheme: ColorScheme { env.colorScheme ?? colorScheme }
+
     /// The symbol shows the appearance in use, not the preference: a sun in light mode, a moon in
     /// dark mode, whichever way the mode was chosen.
     private var themeIcon: String {
-        colorScheme == .dark ? "moon.fill" : "sun.max.fill"
+        effectiveScheme == .dark ? "moon.fill" : "sun.max.fill"
     }
     
     /// One glass capsule centred at the bottom. Each symbol shows its state by its shape: sync turns
@@ -419,7 +413,6 @@ public struct NavigationDrawerView: View {
                 symbol: "arrow.triangle.2.circlepath",
                 isOn: isSyncRunning,
                 spins: isSyncRunning,
-                spinsNow: isSpinnerActive,
                 label: "Sync now",
                 value: syncManager.formattedLastSyncTime
             ) {
@@ -430,25 +423,21 @@ public struct NavigationDrawerView: View {
                 symbol: env.isPrivacyModeEnabled ? "lock.fill" : "lock.open",
                 isOn: env.isPrivacyModeEnabled,
                 spins: false,
-                spinsNow: false,
                 label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off",
                 value: nil
             ) {
                 env.togglePrivacyMode()
-                refreshToken += 1
             }
             
             footerSymbolButton(
                 symbol: themeIcon,
                 isOn: env.appTheme != .system,
                 spins: false,
-                spinsNow: false,
-                label: "Theme: \(env.appTheme.rawValue), \(colorScheme == .dark ? "dark" : "light")",
+                label: "Theme: \(env.appTheme.rawValue), \(effectiveScheme == .dark ? "dark" : "light")",
                 value: nil
             ) {
                 // A quick switch between light and dark only; the system option lives in Settings.
-                env.setAppTheme(colorScheme == .dark ? .light : .dark)
-                refreshToken += 1
+                env.setAppTheme(effectiveScheme == .dark ? .light : .dark)
             }
         }
         .padding(.horizontal, 6)
@@ -462,7 +451,6 @@ public struct NavigationDrawerView: View {
         symbol: String,
         isOn: Bool,
         spins: Bool,
-        spinsNow: Bool,
         label: String,
         value: String?,
         action: @escaping () -> Void
@@ -474,18 +462,30 @@ public struct NavigationDrawerView: View {
             Image(systemName: symbol)
                 .font(AppTypography.iconMedium)
                 .fontWeight(isOn ? .semibold : .regular)
-                .symbolEffect(.bounce, value: symbol)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.rotate, isActive: spins && !reduceMotion)
+                .animation(reduceMotion ? nil : AppAnimations.springQuick, value: symbol)
                 .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
-                .rotationEffect(.degrees(spinsNow ? 360 : 0))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(ApplePressableButtonStyle())
+        .buttonStyle(FooterPressStyle(reduceMotion: reduceMotion))
         .disabled(spins)
         .accessibilityLabel(label)
         .accessibilityValue(value ?? (isOn ? "On" : "Off"))
     }
     
+    private struct FooterPressStyle: ButtonStyle {
+        let reduceMotion: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .background(Circle().fill(AppColors.brand.opacity(configuration.isPressed ? 0.18 : 0)))
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.84 : 1)
+                .animation(reduceMotion ? nil : AppAnimations.springQuick, value: configuration.isPressed)
+        }
+    }
+
     private func triggerHaptic() {
         NativeHaptics.lightImpact()
     }
