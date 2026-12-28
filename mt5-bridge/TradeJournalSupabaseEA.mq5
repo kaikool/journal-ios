@@ -3,13 +3,15 @@
 //|        Pushes MT5 deals & trades straight to Supabase Realtime   |
 //+------------------------------------------------------------------+
 #property copyright "TradeJournal"
-#property version   "1.22"
+#property version   "1.23"
 #property strict
 
 //--- Inputs (configure in MT5 EA properties)
 input string   InpSupabaseUrl         = "https://ojggrdfhkqxsvfahqkru.supabase.co"; // Supabase Project URL (must be https://)
 input string   InpAnonKey             = "sb_publishable_CouCkwYZNpNqESE7t5Em7g_RrGeLVck";                                 // Supabase publishable/anon key (never sb_secret_)
-input string   InpUserId              = "";                                 // Supabase auth user UUID (required, scopes all rows)
+sinput string  InpEmail               = ""; // Supabase email (leave blank for manual tokens)
+sinput string  InpPassword            = ""; // Supabase password (visible in MT5 Inputs)
+input string   InpUserId              = "";                                 // Supabase auth user UUID (optional with email)
 input string   InpUserAccessToken     = "";                                 // Supabase user JWT access token
 input string   InpUserRefreshToken    = "";                                 // Supabase user refresh token (used on HTTP 401)
 input string   InpAccountId           = "mt5-vps-01";                       // Unique Account ID in TradeJournal
@@ -23,6 +25,7 @@ string   g_anonKey           = "";
 string   g_userId            = "";
 string   g_userAccessToken   = "";
 string   g_userRefreshToken  = "";
+datetime g_nextRefreshAttempt = 0;
 datetime g_tokenExpiresAt    = 0;
 
 string g_lastOpenSignature = "";
@@ -100,27 +103,24 @@ int OnInit()
       return(INIT_PARAMETERS_INCORRECT);
    }
 
-   if(StringLen(g_userId) == 0 || !IsUuidLike(g_userId))
+   g_nextRefreshAttempt = 0;
+   if(TrimString(InpEmail) != "" || InpPassword != "")
    {
-      Print("[TradeJournal] ERROR: InpUserId must be a non-empty UUID of the signed-in Supabase auth user.");
-      return(INIT_PARAMETERS_INCORRECT);
+      if(TrimString(InpEmail) == "" || InpPassword == "")
+      {
+         Print("[TradeJournal] Supply both InpEmail and InpPassword.");
+         return INIT_PARAMETERS_INCORRECT;
+      }
+      if(!RequestSession(true)) return INIT_FAILED;
    }
-
-   if(StringLen(g_userAccessToken) == 0)
+   else
    {
-      if(StringLen(g_userRefreshToken) > 0)
+      if(!IsUuidLike(g_userId) || (g_userAccessToken == "" && g_userRefreshToken == ""))
       {
-         if(!RefreshAccessToken())
-         {
-            Print("[TradeJournal] ERROR: InpUserAccessToken is empty and refreshing with InpUserRefreshToken failed.");
-            return(INIT_PARAMETERS_INCORRECT);
-         }
+         Print("[TradeJournal] Enter email and password or a user UUID with a session token.");
+         return INIT_PARAMETERS_INCORRECT;
       }
-      else
-      {
-         Print("[TradeJournal] ERROR: Set InpUserAccessToken (and preferably InpUserRefreshToken) for the signed-in user.");
-         return(INIT_PARAMETERS_INCORRECT);
-      }
+      if(g_userAccessToken == "" && !RefreshAccessToken()) return INIT_FAILED;
    }
 
    if(!UpsertAccount())
@@ -149,6 +149,7 @@ void OnDeinit(const int reason)
 
 void OnTimer()
 {
+   if(IsAccessTokenExpiring()) RefreshAccessToken();
    // Rotate failed tickets so one unavailable deal cannot block later closes.
    int attempts = (int)MathMin(3, ArraySize(g_pendingDeals));
    for(int i = 0; i < attempts; i++)
@@ -965,52 +966,110 @@ bool IsAccessTokenExpiring()
    return ((long)TimeGMT() + 60 >= (long)g_tokenExpiresAt);
 }
 
-bool RefreshAccessToken()
+// Read only direct fields so nested identities and metadata cannot supply the UID.
+int AuthField(string json, string field)
 {
-   if(StringLen(g_userRefreshToken) == 0)
+   int depth = 0;
+   int n = StringLen(json);
+   for(int i = 0; i < n; i++)
    {
-      Print("[TradeJournal] WARNING: No refresh token configured; cannot refresh access token.");
+      ushort c = StringGetCharacter(json, i);
+      if(c == '{' || c == '[') depth++;
+      else if(c == '}' || c == ']') depth--;
+      else if(c == 34)
+      {
+         int start = ++i;
+         while(i < n && StringGetCharacter(json, i) != 34)
+         {
+            if(StringGetCharacter(json, i) == 92) i++;
+            i++;
+         }
+         if(depth != 1 || i >= n || StringSubstr(json, start, i-start) != field) continue;
+         int j = i+1;
+         while(j < n && StringGetCharacter(json, j) <= 32) j++;
+         if(j >= n || StringGetCharacter(json, j) != ':') continue;
+         j++;
+         while(j < n && StringGetCharacter(json, j) <= 32) j++;
+         if(j < n) return j;
+      }
+   }
+   return -1;
+}
+
+string AuthString(string json, string field)
+{
+   int pos = AuthField(json, field);
+   if(pos < 0 || StringGetCharacter(json, pos) != 34) return "";
+   int end = StringFind(json, "\"", pos+1);
+   if(end <= pos+1) return "";
+   string value = StringSubstr(json, pos+1, end-pos-1);
+   if(StringFind(value, "\\") >= 0 || StringFind(value, "\r") >= 0 || StringFind(value, "\n") >= 0)
+      return "";
+   return value;
+}
+
+bool ApplySession(string resp)
+{
+   string access = AuthString(resp, "access_token");
+   string refresh = AuthString(resp, "refresh_token");
+   int start = AuthField(resp, "user");
+   if(start < 0 || StringGetCharacter(resp, start) != '{') return false;
+   int end = FindJsonObjectEnd(resp, start);
+   if(end < 0) return false;
+   string uid = AuthString(StringSubstr(resp, start, end-start+1), "id");
+   if(access == "" || refresh == "" || !IsUuidLike(uid)) return false;
+   if(g_userId != "" && g_userId != uid)
+   {
+      Print("[TradeJournal] Account mismatch. Check InpUserId and the Supabase login.");
       return false;
    }
-   if(StringLen(g_anonKey) == 0 || StringLen(g_supabaseUrl) == 0)
-      return false;
+   long ttl = ExtractJsonLong(resp, "expires_in");
+   g_userId = uid;
+   g_userAccessToken = access;
+   g_userRefreshToken = refresh;
+   g_tokenExpiresAt = (ttl > 0) ? (datetime)(TimeGMT() + ttl) : 0;
+   return true;
+}
 
-   string url = BuildBaseUrl() + "/auth/v1/token?grant_type=refresh_token";
-   string headers = "apikey: " + g_anonKey + "\r\n" +
-                    "Content-Type: application/json\r\n" +
-                    "Accept: application/json\r\n";
-   string bodyJson = StringFormat("{\"refresh_token\":\"%s\"}", EscapeJson(g_userRefreshToken));
-   char postData[];
-   int bytes = StringToCharArray(bodyJson, postData, 0, WHOLE_ARRAY, CP_UTF8);
-   if(bytes > 0) ArrayResize(postData, bytes - 1);
+bool RequestSession(bool login)
+{
+   string grant = login ? "password" : "refresh_token";
+   string url = BuildBaseUrl() + "/auth/v1/token?grant_type=" + grant;
+   string headers = "apikey: " + g_anonKey + "\r\nContent-Type: application/json\r\nAccept: application/json\r\n";
+   string body;
+   if(login)
+      body = StringFormat("{\"email\":\"%s\",\"password\":\"%s\"}", EscapeJson(TrimString(InpEmail)), EscapeJson(InpPassword));
+   else
+      body = StringFormat("{\"refresh_token\":\"%s\"}", EscapeJson(g_userRefreshToken));
 
-   ResetLastError();
-   char result[];
+   char data[], result[];
+   int bytes = StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8);
+   if(bytes <= 1 || ArrayResize(data, bytes-1) < 0) return false;
    string resultHeaders;
-   int status = WebRequest("POST", url, headers, 15000, postData, result, resultHeaders);
-   string resp = CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8);
+   ResetLastError();
+   int status = WebRequest("POST", url, headers, 15000, data, result, resultHeaders);
    if(status < 200 || status >= 300)
    {
-      PrintFormat("[TradeJournal] Token refresh failed with HTTP %d (err %d): %s", status, GetLastError(), resp);
+      PrintFormat("[TradeJournal] Supabase %s failed (HTTP %d, MT5 %d).", grant, status, GetLastError());
+      if(!login && (status == 400 || status == 401) && TrimString(InpEmail) != "")
+         return RequestSession(true);
       return false;
    }
-
-   string access = ExtractJsonString(resp, "access_token");
-   if(StringLen(access) == 0)
+   if(!ApplySession(CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8)))
    {
-      PrintFormat("[TradeJournal] Token refresh returned no access_token: %s", resp);
+      Print("[TradeJournal] Invalid Supabase session. Sync stopped for this request.");
       return false;
    }
-   g_userAccessToken = access;
-   string newRefresh = ExtractJsonString(resp, "refresh_token");
-   if(StringLen(newRefresh) > 0)
-      g_userRefreshToken = newRefresh;
-   long expiresIn = ExtractJsonLong(resp, "expires_in");
-   if(expiresIn > 0)
-      g_tokenExpiresAt = (datetime)((long)TimeGMT() + expiresIn);
-   else
-      g_tokenExpiresAt = 0;
-   Print("[TradeJournal] User access token refreshed.");
+   Print(login ? "[TradeJournal] Supabase signed in." : "[TradeJournal] Session refreshed.");
+   return true;
+}
+
+bool RefreshAccessToken()
+{
+   if(g_userRefreshToken == "" || TimeGMT() < g_nextRefreshAttempt) return false;
+   g_nextRefreshAttempt = TimeGMT() + 30;
+   if(!RequestSession(false)) return false;
+   g_nextRefreshAttempt = 0;
    return true;
 }
 
