@@ -238,6 +238,12 @@ private struct InteractiveDrawerOverlay: View {
     private var progress: Double { Double(visibleWidth / drawerWidth) }
 
     var body: some View {
+        if dataStore.isLoaded {
+            panel.transition(.identity)
+        }
+    }
+
+    private var panel: some View {
         ZStack(alignment: .leading) {
             // Scrim backdrop
             Color.black
@@ -259,14 +265,17 @@ private struct InteractiveDrawerOverlay: View {
                 realtime: realtime, systemScheme: colorScheme
             )
                 .frame(width: drawerWidth)
+                .background(alignment: .trailing) {
+                    // Keep the shadow on a separate layer from the live controls.
+                    LinearGradient(colors: [.black.opacity(progress * 0.18), .clear],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .frame(width: 16)
+                        .padding(.vertical, 28)
+                        .offset(x: 16)
+                        .allowsHitTesting(false)
+                }
                 .offset(x: visibleWidth - drawerWidth)
                 .accessibilityHidden(!env.isDrawerOpen)
-                .shadow(
-                    color: Color.black.opacity(progress * 0.22),
-                    radius: 14,
-                    x: 4,
-                    y: 0
-                )
                 .ignoresSafeArea(.container, edges: .vertical)
             
             // Left Edge Swipe Sensing Strip (Only active when Drawer is closed)

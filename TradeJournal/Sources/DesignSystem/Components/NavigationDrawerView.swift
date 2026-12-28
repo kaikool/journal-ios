@@ -44,7 +44,7 @@ public struct NavigationDrawerView: View {
         }
         isPrivate = env.isPrivacyModeEnabled
         theme = env.appTheme
-        effectiveScheme = env.colorScheme ?? systemScheme
+        effectiveScheme = systemScheme
         syncing = store.isSyncing || sync.isSyncing
         syncError = store.lastSyncError
         lastUpdate = [sync.lastSyncDate, store.lastSyncDate, realtime.lastEventDate].compactMap { $0 }.max()
@@ -68,6 +68,8 @@ public struct NavigationDrawerView: View {
             headerView
             
             accountCard
+                .id([scopedAccount?.id ?? "", scopeTitle, scopeDetail] + scopeAccounts.map { $0.id + ":" + $0.name })
+                .transition(.identity)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 6)
             
@@ -222,7 +224,7 @@ public struct NavigationDrawerView: View {
             .replacingOccurrences(of: "  ", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if clean.isEmpty { clean = raw }
-        return clean.count > 24 ? String(clean.prefix(23)) + "…" : clean
+        return clean
     }
     
     private var scopeTitle: String {
@@ -296,18 +298,20 @@ public struct NavigationDrawerView: View {
                     .font(AppTypography.iconSmall)
                     .foregroundColor(AppColors.secondaryText)
                 
-                Text(scopeTitle)
-                    .font(AppTypography.rowTitle)
-                    .foregroundColor(AppColors.primaryText)
-                    .lineLimit(1)
-                
-                Spacer(minLength: 6)
-                
-                Text(scopeDetail)
-                    .font(AppTypography.rowTitle)
-                    .foregroundColor(AppColors.secondaryText)
-                    .lineLimit(1)
-                
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(scopeTitle)
+                        .font(AppTypography.rowTitle)
+                        .foregroundColor(AppColors.primaryText)
+                        .lineLimit(2)
+                    Text(scopeDetail)
+                        .font(AppTypography.captionMicro)
+                        .foregroundColor(AppColors.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 7)
+
                 Image(systemName: "chevron.up.chevron.down")
                     .font(AppTypography.captionMicro)
                     .foregroundColor(AppColors.secondaryText)
@@ -318,7 +322,10 @@ public struct NavigationDrawerView: View {
         }
         .buttonStyle(ApplePressableButtonStyle())
         // The account row is a glass tile, like the footer capsule below it.
-        .glassEffect(appGlass, in: .rect(cornerRadius: 14))
+        .background {
+            Color.clear.glassEffect(appGlass, in: .rect(cornerRadius: 14))
+                .allowsHitTesting(false)
+        }
         .accessibilityLabel("Viewing \(scopeTitle), \(scopeDetail)")
         .accessibilityHint("Opens the account switcher")
     }
@@ -426,11 +433,15 @@ public struct NavigationDrawerView: View {
                 value: nil
             ) {
                 // A quick switch between light and dark only; the system option lives in Settings.
-                env.setAppTheme(effectiveScheme == .dark ? .light : .dark)
+                let current = env.colorScheme ?? effectiveScheme
+                env.setAppTheme(current == .dark ? .light : .dark)
             }
         }
         .padding(.horizontal, 6)
-        .glassEffect(appGlass, in: .capsule)
+        .background {
+            Color.clear.glassEffect(appGlass, in: .capsule)
+                .allowsHitTesting(false)
+        }
         .frame(maxWidth: .infinity)
         .padding(.top, 10)
         .padding(.bottom, max(AppSafeArea.bottomInset, 10))
@@ -451,13 +462,14 @@ public struct NavigationDrawerView: View {
             Image(systemName: symbol)
                 .font(AppTypography.iconMedium)
                 .fontWeight(isOn ? .semibold : .regular)
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.rotate, isActive: spins && !reduceMotion)
-                .animation(reduceMotion ? nil : AppAnimations.springQuick, value: symbol)
+                .id(symbol)
+                .transition(reduceMotion ? .identity : .scale.combined(with: .opacity))
+                .symbolEffect(.rotate, options: .repeating, isActive: spins && !reduceMotion)
                 .foregroundColor(isOn ? AppColors.brand : AppColors.secondaryText)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
+        .animation(reduceMotion ? nil : AppAnimations.springQuick, value: symbol)
         .buttonStyle(FooterPressStyle(reduceMotion: reduceMotion))
         .disabled(spins)
         .accessibilityLabel(label)
