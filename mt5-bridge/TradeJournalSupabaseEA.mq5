@@ -7,8 +7,8 @@
 #property strict
 
 //--- Inputs (configure in MT5 EA properties)
-input string   InpSupabaseUrl         = "https://YOUR_PROJECT.supabase.co"; // Supabase Project URL (must be https://)
-input string   InpAnonKey             = "";                                 // Supabase publishable/anon key (never sb_secret_)
+input string   InpSupabaseUrl         = "https://ojggrdfhkqxsvfahqkru.supabase.co"; // Supabase Project URL (must be https://)
+input string   InpAnonKey             = "sb_publishable_CouCkwYZNpNqESE7t5Em7g_RrGeLVck";                                 // Supabase publishable/anon key (never sb_secret_)
 input string   InpUserId              = "";                                 // Supabase auth user UUID (required, scopes all rows)
 input string   InpUserAccessToken     = "";                                 // Supabase user JWT access token
 input string   InpUserRefreshToken    = "";                                 // Supabase user refresh token (used on HTTP 401)
