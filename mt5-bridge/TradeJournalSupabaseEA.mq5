@@ -3,17 +3,14 @@
 //|        Pushes MT5 deals & trades straight to Supabase Realtime   |
 //+------------------------------------------------------------------+
 #property copyright "TradeJournal"
-#property version   "1.23"
+#property version   "1.24"
 #property strict
 
 //--- Inputs (configure in MT5 EA properties)
 input string   InpSupabaseUrl         = "https://ojggrdfhkqxsvfahqkru.supabase.co"; // Supabase Project URL (must be https://)
 input string   InpAnonKey             = "sb_publishable_CouCkwYZNpNqESE7t5Em7g_RrGeLVck";                                 // Supabase publishable/anon key (never sb_secret_)
-sinput string  InpEmail               = ""; // Supabase email (leave blank for manual tokens)
+sinput string  InpEmail               = ""; // Supabase email
 sinput string  InpPassword            = ""; // Supabase password (visible in MT5 Inputs)
-input string   InpUserId              = "";                                 // Supabase auth user UUID (optional with email)
-input string   InpUserAccessToken     = "";                                 // Supabase user JWT access token
-input string   InpUserRefreshToken    = "";                                 // Supabase user refresh token (used on HTTP 401)
 input string   InpAccountId           = "mt5-vps-01";                       // Unique Account ID in TradeJournal
 input string   InpAccountName         = "MT5 VPS";                          // Display name in app
 input string   InpBrokerName          = "Exness";                           // Broker name
@@ -78,9 +75,9 @@ int OnInit()
 {
    g_supabaseUrl      = TrimString(InpSupabaseUrl);
    g_anonKey          = TrimString(InpAnonKey);
-   g_userId           = TrimString(InpUserId);
-   g_userAccessToken  = TrimString(InpUserAccessToken);
-   g_userRefreshToken = TrimString(InpUserRefreshToken);
+   g_userId           = "";
+   g_userAccessToken  = "";
+   g_userRefreshToken = "";
    g_tokenExpiresAt   = 0;
 
    if(StringLen(g_supabaseUrl) == 0 || !StartsWith(g_supabaseUrl, "https://"))
@@ -95,33 +92,19 @@ int OnInit()
       return(INIT_PARAMETERS_INCORRECT);
    }
 
-   if(StartsWithLower(g_anonKey, "sb_secret_") ||
-      StartsWithLower(g_userAccessToken, "sb_secret_") ||
-      StartsWithLower(g_userRefreshToken, "sb_secret_"))
+   if(StartsWithLower(g_anonKey, "sb_secret_"))
    {
-      Print("[TradeJournal] ERROR: sb_secret_ service-role keys are forbidden. Use the publishable/anon key plus per-user access/refresh tokens.");
-      return(INIT_PARAMETERS_INCORRECT);
+      Print("[TradeJournal] Use a Supabase publishable or anon key.");
+      return INIT_PARAMETERS_INCORRECT;
    }
 
    g_nextRefreshAttempt = 0;
-   if(TrimString(InpEmail) != "" || InpPassword != "")
+   if(TrimString(InpEmail) == "" || InpPassword == "")
    {
-      if(TrimString(InpEmail) == "" || InpPassword == "")
-      {
-         Print("[TradeJournal] Supply both InpEmail and InpPassword.");
-         return INIT_PARAMETERS_INCORRECT;
-      }
-      if(!RequestSession(true)) return INIT_FAILED;
+      Print("[TradeJournal] Supply both InpEmail and InpPassword.");
+      return INIT_PARAMETERS_INCORRECT;
    }
-   else
-   {
-      if(!IsUuidLike(g_userId) || (g_userAccessToken == "" && g_userRefreshToken == ""))
-      {
-         Print("[TradeJournal] Enter email and password or a user UUID with a session token.");
-         return INIT_PARAMETERS_INCORRECT;
-      }
-      if(g_userAccessToken == "" && !RefreshAccessToken()) return INIT_FAILED;
-   }
+   if(!RequestSession(true)) return INIT_FAILED;
 
    if(!UpsertAccount())
    {
@@ -1020,7 +1003,7 @@ bool ApplySession(string resp)
    if(access == "" || refresh == "" || !IsUuidLike(uid)) return false;
    if(g_userId != "" && g_userId != uid)
    {
-      Print("[TradeJournal] Account mismatch. Check InpUserId and the Supabase login.");
+      Print("[TradeJournal] Session user changed. Check the Supabase login.");
       return false;
    }
    long ttl = ExtractJsonLong(resp, "expires_in");
