@@ -3,7 +3,7 @@
 //|        Pushes MT5 deals & trades straight to Supabase Realtime   |
 //+------------------------------------------------------------------+
 #property copyright "TradeJournal"
-#property version   "1.21"
+#property version   "1.22"
 #property strict
 
 //--- Inputs (configure in MT5 EA properties)
@@ -26,7 +26,19 @@ string   g_userRefreshToken  = "";
 datetime g_tokenExpiresAt    = 0;
 
 string g_lastOpenSignature = "";
-datetime g_lastReconcileAt = 0;
+ulong g_lastReconcileMs = 0;
+ulong g_pendingDeals[];
+
+void QueueDeal(ulong ticket)
+{
+   int n = ArraySize(g_pendingDeals);
+   for(int i = 0; i < n; i++)
+      if(g_pendingDeals[i] == ticket) return;
+   if(ArrayResize(g_pendingDeals, n + 1, 32) > n)
+      g_pendingDeals[n] = ticket;
+   else
+      PrintFormat("[TradeJournal] Cannot queue deal %I64u.", ticket);
+}
 
 struct PositionLifecycle
 {
@@ -137,6 +149,17 @@ void OnDeinit(const int reason)
 
 void OnTimer()
 {
+   // Rotate failed tickets so one unavailable deal cannot block later closes.
+   int attempts = (int)MathMin(3, ArraySize(g_pendingDeals));
+   for(int i = 0; i < attempts; i++)
+   {
+      ulong ticket = g_pendingDeals[0];
+      ArrayRemove(g_pendingDeals, 0, 1);
+      if(!HistoryDealSelect(ticket))
+         QueueDeal(ticket);
+      else
+         ProcessDeal(ticket);
+   }
    SyncOpenPositions(false);
 }
 
@@ -163,7 +186,7 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
       HistorySelect(now - 86400, now + 60);
       if(!HistoryDealSelect(trans.deal))
       {
-         // Fallback: still sync active positions so rapid-fire entries are never missed
+         QueueDeal(trans.deal);
          SyncOpenPositions(true);
          return;
       }
@@ -196,7 +219,7 @@ void SyncOpenPositions(bool force)
    if(!signatureChanged)
    {
       // Reconcile periodically even when open positions are unchanged, so a missed close cannot leave a ghost open row.
-      if(TimeCurrent() - g_lastReconcileAt >= 300)
+      if(GetTickCount64() - g_lastReconcileMs >= 300000)
          ReconcileStaleOpenTrades();
       return;
    }
@@ -250,9 +273,9 @@ void SyncOpenPositions(bool force)
                              : lc.totalEntryNotional / lc.totalOpenedQty;
          }
          reportOpenQty = lc.openQty;
-         // Terminal still reports an active position; never write open_quantity=0 for it.
-         if(reportOpenQty <= 0.0000001)
-            reportOpenQty = volume;
+         // A position snapshot may predate the exit already present in history.
+         if(reportOpenQty <= 0.0000001 && lc.closedQty > 0.0000001)
+            continue;
          reportExecCount = lc.dealCount;
          reportExecIds = "[" + lc.execIdsList + "]";
          reportExits = "[" + lc.exitsList + "]";
@@ -298,7 +321,8 @@ void SyncOpenPositions(bool force)
          slField,
          tpField
       );
-      if(SupabasePost("/rest/v1/trades", tradeJson))
+      if(PositionSelectByTicket(ticket) && PositionGetDouble(POSITION_VOLUME) == volume &&
+         SupabasePost("/rest/v1/trades", tradeJson))
          synced++;
    }
 
@@ -315,7 +339,7 @@ void SyncOpenPositions(bool force)
 //+------------------------------------------------------------------+
 void ReconcileStaleOpenTrades()
 {
-   g_lastReconcileAt = TimeCurrent();
+   g_lastReconcileMs = GetTickCount64();
    string prefix = StringFormat("mt5_%s_", InpAccountId);
    int prefixLen = StringLen(prefix);
 
@@ -336,7 +360,7 @@ void ReconcileStaleOpenTrades()
 
       int cursor = 0;
       int objects = 0;
-      bool deletedAny = false;
+      bool pageShrank = false;
       while(true)
       {
          int objStart = StringFind(response, "{", cursor);
@@ -354,29 +378,22 @@ void ReconcileStaleOpenTrades()
          {
             string idPart = StringSubstr(key, prefixLen);
             long posId = ParsePositiveLong(idPart);
-            if(posId <= 0)
-            {
-               if(DeleteRemoteOpenTrade(key))
-                  deletedAny = true;
-               continue;
-            }
+            if(posId <= 0) continue;
             if(IsPositionOpenInTerminal(posId)) continue;
 
             int repair = RepairPositionFromHistory(posId);
             if(repair == 1)
             {
+               pageShrank = true;
                PrintFormat("[TradeJournal] Repaired stale open trade %s from MT5 history.", key);
             }
             else if(repair == 0)
             {
-               PrintFormat("[TradeJournal] WARNING: Stale open trade %s has no exit deal in history; deleting ghost row.", key);
-               if(DeleteRemoteOpenTrade(key))
-                  deletedAny = true;
+               PrintFormat("[TradeJournal] No confirmed exit yet for %s. Keeping row.", key);
             }
             else
             {
-               // History selection was unavailable; never delete a possibly legitimate row here.
-               PrintFormat("[TradeJournal] WARNING: History unavailable for stale open trade %s; keeping row and retrying later.", key);
+               PrintFormat("[TradeJournal] Repair pending for %s. Check history and HTTP errors.", key);
             }
             continue;
          }
@@ -390,13 +407,13 @@ void ReconcileStaleOpenTrades()
          {
             PrintFormat("[TradeJournal] Deleting reconstructed ghost open trade %s.", key);
             if(DeleteRemoteOpenTrade(key))
-               deletedAny = true;
+               pageShrank = true;
          }
       }
 
       if(objects < pageSize)
          break;
-      if(deletedAny)
+      if(pageShrank)
          offset = 0;       // rows shifted after deletes; restart bounded scan
       else
          offset += objects;
@@ -406,7 +423,7 @@ void ReconcileStaleOpenTrades()
 bool DeleteRemoteOpenTrade(string key)
 {
    string path = StringFormat(
-      "/rest/v1/trades?key=eq.%s&account_id=eq.%s&user_id=eq.%s",
+      "/rest/v1/trades?status=eq.open&key=eq.%s&account_id=eq.%s&user_id=eq.%s",
       UrlEncode(key), UrlEncode(InpAccountId), UrlEncode(g_userId)
    );
    if(SupabaseDelete(path))
@@ -434,7 +451,7 @@ bool IsPositionOpenInTerminal(long posId)
 }
 
 // Returns: 1 = repaired, 0 = history selected successfully and confirmed no exit deal,
-//         -1 = history selection unavailable/failed (caller must NOT delete the row).
+//         -1 = history or position upload pending.
 int RepairPositionFromHistory(long posId)
 {
    if(!HistorySelectByPosition(posId))
@@ -461,8 +478,7 @@ int RepairPositionFromHistory(long posId)
       long en = HistoryDealGetInteger(t, DEAL_ENTRY);
       if(en == DEAL_ENTRY_OUT || en == DEAL_ENTRY_INOUT || en == DEAL_ENTRY_OUT_BY)
       {
-         exitTicket = t;
-         break;
+         exitTicket = t; // Last exit includes the final fill after partial closes.
       }
    }
    if(!sawTradeDeal)
@@ -476,8 +492,7 @@ int RepairPositionFromHistory(long posId)
       if(!HistoryDealSelect(exitTicket))
          return -1;
    }
-   ProcessDeal(exitTicket);
-   return 1;
+   return ProcessDeal(exitTicket, true) ? 1 : -1;
 }
 
 string ExtractJsonString(string json, string fieldName)
@@ -748,20 +763,20 @@ bool UpsertAccount()
 }
 
 //+------------------------------------------------------------------+
-//| Push atomic execution + position trade snapshot                  |
+//| Push execution and position snapshot independently                  |
 //+------------------------------------------------------------------+
-void ProcessDeal(ulong dealTicket)
+bool ProcessDeal(ulong dealTicket, bool requireClosed = false)
 {
    long dealType = HistoryDealGetInteger(dealTicket, DEAL_TYPE);
    if(dealType != DEAL_TYPE_BUY && dealType != DEAL_TYPE_SELL)
-      return; // Skip balance/credit entries
+      return false; // Skip balance/credit entries
 
    long entryType = HistoryDealGetInteger(dealTicket, DEAL_ENTRY);
    if(entryType != DEAL_ENTRY_IN &&
       entryType != DEAL_ENTRY_OUT &&
       entryType != DEAL_ENTRY_INOUT &&
       entryType != DEAL_ENTRY_OUT_BY)
-      return;
+      return false;
 
    string symbol      = HistoryDealGetString(dealTicket, DEAL_SYMBOL);
    string side        = (dealType == DEAL_TYPE_BUY) ? "buy" : "sell";
@@ -803,10 +818,11 @@ void ProcessDeal(ulong dealTicket)
       contentHash,
       execTimeIso
    );
-   if(!SupabasePost("/rest/v1/executions", execJson))
+   bool executionOk = SupabasePost("/rest/v1/executions", execJson);
+   if(!executionOk)
    {
-      PrintFormat("[TradeJournal] WARNING: Execution upsert failed for deal %I64u; skipping trade snapshot for position %I64d (will retry later).", dealTicket, positionId);
-      return;
+      QueueDeal(dealTicket);
+      PrintFormat("[TradeJournal] Execution %I64u queued for retry. Sending position separately.", dealTicket);
    }
 
    // 2. Always rebuild full position lifecycle from MT5 history so closed trades are never stuck as "open"
@@ -815,7 +831,8 @@ void ProcessDeal(ulong dealTicket)
    if(!BuildPositionLifecycle(positionId, lc))
    {
       PrintFormat("[TradeJournal] HISTORY WARNING: Cannot select/build history for position %I64d; trade snapshot skipped.", positionId);
-      return;
+      QueueDeal(dealTicket);
+      return false;
    }
 
    bool openedFromHistory = (lc.openedSec > 0);
@@ -843,6 +860,14 @@ void ProcessDeal(ulong dealTicket)
    {
       if(MathAbs(netPnl) <= 0.000001) status = "breakeven";
       else status = (netPnl > 0) ? "win" : "loss";
+   }
+
+   // Do not publish an incomplete history as open after the terminal has closed it.
+   if(status == "open" && (requireClosed || !IsPositionOpenInTerminal(positionId)))
+   {
+      QueueDeal(dealTicket);
+      PrintFormat("[TradeJournal] Awaiting complete history for %s (remaining %.8f).", tradeKey, openQty);
+      return false;
    }
 
    bool isLong;
@@ -897,9 +922,15 @@ void ProcessDeal(ulong dealTicket)
    }
    bool tradeOk = SupabasePost("/rest/v1/trades", tradeJson);
    if(!tradeOk)
-      PrintFormat("[TradeJournal] Trade upsert failed for %s; will be repaired on next lifecycle sync.", tradeKey);
+   {
+      QueueDeal(dealTicket);
+      PrintFormat("[TradeJournal] Trade upsert failed for %s. Queued deal %I64u.", tradeKey, dealTicket);
+      return false;
+   }
 
-   PrintFormat("[TradeJournal] Synced deal %I64u (%s %s %.2f @ %.5f)", dealTicket, symbol, side, volume, price);
+   PrintFormat("[TradeJournal] Trade saved: %s status=%s open_qty=%.8f deal=%I64u execution=%s",
+               tradeKey, status, openQty, dealTicket, executionOk ? "saved" : "pending");
+   return true;
 }
 
 //+------------------------------------------------------------------+
