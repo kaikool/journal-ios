@@ -221,6 +221,10 @@ public struct RootTabView: View {
 /// Isolated Interactive Drawer & Scrim Overlay with Glitch-Free Edge-Drag Tracking.
 private struct InteractiveDrawerOverlay: View {
     @EnvironmentObject private var env: AppEnvironment
+    @EnvironmentObject private var dataStore: TradeDataStore
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var syncManager = SyncManager.shared
+    @ObservedObject private var realtime = SupabaseRealtimeService.shared
     @State private var dragOffset: CGFloat = 0
     
     private let drawerWidth: CGFloat = 300
@@ -250,7 +254,10 @@ private struct InteractiveDrawerOverlay: View {
                 }
             
             // Preserve the material, scroll position and sync state when the drag ends.
-            NavigationDrawerView()
+            NavigationDrawerView(
+                env: env, store: dataStore, sync: syncManager,
+                realtime: realtime, systemScheme: colorScheme
+            )
                 .frame(width: drawerWidth)
                 .offset(x: visibleWidth - drawerWidth)
                 .accessibilityHidden(!env.isDrawerOpen)

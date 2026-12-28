@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -15,21 +14,43 @@ import UIKit
 public struct NavigationDrawerView: View {
     @Environment(\.appGlass) private var appGlass
     @EnvironmentObject private var env: AppEnvironment
-    @ObservedObject private var dataStore = TradeDataStore.shared
-    @ObservedObject private var syncManager = SyncManager.shared
-    @ObservedObject private var realtime = SupabaseRealtimeService.shared
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var localSyncing = false
-    @State private var accountsLoaded = false
-    @State private var scopeAccounts: [Account] = []
-    @State private var scopedAccount: Account?
-    @State private var syncStatus = (text: "", color: Color.clear)
 
-    private let refreshTick = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
-    
-    public init() {}
-    
+    // The overlay supplies current values even on the first frame of a swipe.
+    private let dataStore: TradeDataStore
+    private let scopeAccounts: [Account]
+    private let scopedAccount: Account?
+    private let isPrivate: Bool
+    private let theme: AppTheme
+    private let effectiveScheme: ColorScheme
+    private let syncing: Bool
+    private let syncError: String?
+    private let lastUpdate: Date?
+    private let connection: SupabaseRealtimeService.ConnectionState
+
+    init(env: AppEnvironment, store: TradeDataStore, sync: SyncManager,
+         realtime: SupabaseRealtimeService, systemScheme: ColorScheme) {
+        dataStore = store
+        let visible = store.visibleAccounts
+        let accounts = visible.isEmpty ? store.accounts : visible
+        scopeAccounts = accounts
+        let id = store.selectedAccountId
+        if !id.isEmpty, id != "all", id != "default-acc",
+           let match = store.accounts.first(where: { $0.id.isEquivalentAccountId(to: id) }) {
+            scopedAccount = match
+        } else {
+            scopedAccount = accounts.count == 1 ? accounts.first : nil
+        }
+        isPrivate = env.isPrivacyModeEnabled
+        theme = env.appTheme
+        effectiveScheme = env.colorScheme ?? systemScheme
+        syncing = store.isSyncing || sync.isSyncing
+        syncError = store.lastSyncError
+        lastUpdate = [sync.lastSyncDate, store.lastSyncDate, realtime.lastEventDate].compactMap { $0 }.max()
+        connection = realtime.state
+    }
+
     private struct DrawerSection {
         let title: String
         let tabs: [AppTab]
@@ -72,22 +93,11 @@ public struct NavigationDrawerView: View {
             
             footerBar
         }
-        .onChange(of: env.isDrawerOpen, initial: true) { _, _ in
-            refreshDrawer()
-        }
-        .onReceive(Publishers.Merge3(dataStore.objectWillChange, syncManager.objectWillChange, realtime.objectWillChange)
-            .receive(on: DispatchQueue.main)) { _ in
-            // Read after @Published writes and account cache invalidation complete.
-            refreshDrawer()
-        }
-        .onReceive(refreshTick) { _ in
-            if env.isDrawerOpen { syncStatus = syncLine }
-        }
         .frame(width: 300)
         // The page shows through only faintly: the panel stays a light surface, with the glass tiles
         // and the footer capsule carrying the glass look.
         .background(.ultraThinMaterial)
-        .background(AppColors.cardBackground.opacity(colorScheme == .dark ? 0.78 : 0.92).ignoresSafeArea())
+        .background(AppColors.cardBackground.opacity(effectiveScheme == .dark ? 0.78 : 0.92).ignoresSafeArea())
         .clipShape(
             UnevenRoundedRectangle(
                 topLeadingRadius: 0,
@@ -116,11 +126,11 @@ public struct NavigationDrawerView: View {
         if isSyncRunning {
             return ("Syncing…", AppColors.brand)
         }
-        if let error = dataStore.lastSyncError, !error.lowercased().contains("cancel") {
+        if let error = syncError, !error.lowercased().contains("cancel") {
             return ("Sync failed · tap Sync to retry", AppColors.loss)
         }
-        let updated = relativeTime(since: latestOf(syncManager.lastSyncDate, dataStore.lastSyncDate, realtime.lastEventDate))
-        switch realtime.state {
+        let updated = relativeTime(since: lastUpdate)
+        switch connection {
         case .connected:
             return (updated.map { "Live · Last sync: \($0)" } ?? "Live", AppColors.profit)
         case .connecting, .reconnecting:
@@ -128,10 +138,6 @@ public struct NavigationDrawerView: View {
         case .disconnected:
             return (updated.map { "Last sync: \($0)" } ?? "Offline", AppColors.secondaryText)
         }
-    }
-    
-    private func latestOf(_ dates: Date?...) -> Date? {
-        dates.compactMap { $0 }.max()
     }
     
     private func relativeTime(since date: Date?) -> String? {
@@ -145,9 +151,7 @@ public struct NavigationDrawerView: View {
     }
     
     private var headerView: some View {
-        let line = syncStatus
-        
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             LogoMarkView(size: 30)
             
             VStack(alignment: .leading, spacing: 2) {
@@ -155,15 +159,18 @@ public struct NavigationDrawerView: View {
                     .font(AppTypography.pageHeroTitle)
                     .foregroundColor(AppColors.primaryText)
                 
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(line.color)
-                        .frame(width: 6, height: 6)
-                    Text(line.text)
-                        .font(AppTypography.captionMicro)
-                        .foregroundColor(AppColors.secondaryText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                TimelineView(.periodic(from: .now, by: 15)) { _ in
+                    let line = syncLine
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(line.color)
+                            .frame(width: 6, height: 6)
+                        Text(line.text)
+                            .font(AppTypography.captionMicro)
+                            .foregroundColor(AppColors.secondaryText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
                 }
             }
             
@@ -193,21 +200,6 @@ public struct NavigationDrawerView: View {
     
     // MARK: - Account Scope
     
-    private func refreshDrawer() {
-        let visible = dataStore.visibleAccounts
-        let accounts = visible.isEmpty ? dataStore.accounts : visible
-        accountsLoaded = dataStore.isLoaded
-        scopeAccounts = accounts
-        let id = dataStore.selectedAccountId
-        if !id.isEmpty, id != "all", id != "default-acc",
-           let match = dataStore.accounts.first(where: { $0.id.isEquivalentAccountId(to: id) }) {
-            scopedAccount = match
-        } else {
-            scopedAccount = accounts.count == 1 ? accounts.first : nil
-        }
-        syncStatus = syncLine
-    }
-
     private func shortName(_ raw: String) -> String {
         var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let replacements: [(String, String)] = [
@@ -234,7 +226,7 @@ public struct NavigationDrawerView: View {
     }
     
     private var scopeTitle: String {
-        if !accountsLoaded && scopeAccounts.isEmpty { return "Loading accounts…" }
+        if scopeAccounts.isEmpty { return "No accounts" }
         return scopedAccount.map { shortName($0.name) } ?? "All Accounts"
     }
     
@@ -243,9 +235,9 @@ public struct NavigationDrawerView: View {
     private var scopeDetail: String {
         if let account = scopedAccount {
             let currency = account.currency.isEmpty ? "USD" : account.currency
-            return Formatters.formatCurrency(account.initialBalance, currency: currency, isPrivate: env.isPrivacyModeEnabled)
+            return Formatters.formatCurrency(account.initialBalance, currency: currency, isPrivate: isPrivate)
         }
-        if !accountsLoaded && scopeAccounts.isEmpty { return "" }
+        if scopeAccounts.isEmpty { return "Manage Accounts" }
         let count = scopeAccounts.count
         return count == 1 ? "1 account" : "\(count) accounts"
     }
@@ -382,21 +374,18 @@ public struct NavigationDrawerView: View {
     // MARK: - Footer: Sync, Privacy, Theme
     
     private var isSyncRunning: Bool {
-        localSyncing || dataStore.isSyncing || syncManager.isSyncing
+        localSyncing || syncing
     }
     
     private func syncNow() {
         guard !isSyncRunning else { return }
         localSyncing = true
-        syncStatus = syncLine
         Task {
             await dataStore.performGlobalSync()
             localSyncing = false
-            refreshDrawer()
         }
     }
 
-    private var effectiveScheme: ColorScheme { env.colorScheme ?? colorScheme }
 
     /// The symbol shows the appearance in use, not the preference: a sun in light mode, a moon in
     /// dark mode, whichever way the mode was chosen.
@@ -414,26 +403,26 @@ public struct NavigationDrawerView: View {
                 isOn: isSyncRunning,
                 spins: isSyncRunning,
                 label: "Sync now",
-                value: syncManager.formattedLastSyncTime
+                value: syncLine.text
             ) {
                 syncNow()
             }
             
             footerSymbolButton(
-                symbol: env.isPrivacyModeEnabled ? "lock.fill" : "lock.open",
-                isOn: env.isPrivacyModeEnabled,
+                symbol: isPrivate ? "lock.fill" : "lock.open",
+                isOn: isPrivate,
                 spins: false,
-                label: env.isPrivacyModeEnabled ? "Privacy mode on" : "Privacy mode off",
+                label: isPrivate ? "Privacy mode on" : "Privacy mode off",
                 value: nil
             ) {
-                env.togglePrivacyMode()
+                withAnimation(reduceMotion ? nil : AppAnimations.springQuick) { env.togglePrivacyMode() }
             }
             
             footerSymbolButton(
                 symbol: themeIcon,
-                isOn: env.appTheme != .system,
+                isOn: theme != .system,
                 spins: false,
-                label: "Theme: \(env.appTheme.rawValue), \(effectiveScheme == .dark ? "dark" : "light")",
+                label: "Theme: \(theme.rawValue), \(effectiveScheme == .dark ? "dark" : "light")",
                 value: nil
             ) {
                 // A quick switch between light and dark only; the system option lives in Settings.
